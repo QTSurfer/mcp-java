@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.28.0] — 2026-12-01
+
+### Added ✨
+
+- Add `get_live_run_deliveries`, `get_live_run_instruments`, and `get_live_run_trades` to page
+  through subscription deliveries, instruments and closed paper trades.
+- `get_live_run` accepts an earlier ETag as `ifNoneMatch` and reports when the run is unchanged.
+
+### Changed 🔄
+
+- `get_live_signals` accepts `instrumentId`, `kind`, descending order and page sizes up to 500.
+  Keep paging when a short or empty page has a cursor, and recover expired cursors using the
+  reported earliest retained time when available.
+- `get_live_run` shows attachment transitions and notice data. `list_live` shows instrument names.
+  `get_account` reports the collection quota, and strategy tools show declared types and built-in markers.
+
 ## [0.27.0] — 2026-11-25
 
 ### Added ✨

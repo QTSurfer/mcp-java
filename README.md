@@ -194,12 +194,15 @@ MCP transport: stdio (stdin/stdout JSON-RPC 2.0)
 | `get_account` / `get_account_usage` | Read account tier limits, API-key expiry, and current dataset, strategy, signal and shared-storage usage |
 | `start_live` / `get_live` / `stop_live` | Start a strategy's live run with a source or in `WAITING`, inspect its state, and request it to stop |
 | `attach_live_source` / `detach_live_source` | Add or remove a source while a run stays live; the acceptance is asynchronous and `get_live_run` reports attachment states |
-| `get_live_run` | Inspect one owned run by its canonical id, including attachment states, last update and current optional counters |
+| `get_live_run` | Inspect an owned run with attachment transitions, or check its ETag for changes |
+| `get_live_run_deliveries` | Page through a run's subscription deliveries, with optional status filters |
+| `get_live_run_instruments` | Page through active and previously read instruments, including their latest attachment and paper metrics |
+| `get_live_run_trades` | Page through newest-first closed paper trades, with optional instrument filters |
 | `rotate_live_stream` / `revoke_live_stream` | Replace or permanently revoke a run's secret plain-WebSocket signal URL |
 | `list_live` / `list_public_live` | Page through all your own runs or browse currently-running public runs separately |
 | `update_live` / `update_live_params` | Change run visibility/metadata or queue updates to declared strategy parameters |
 | `send_live_command` | Send a transient event to a running strategy without restarting it |
-| `get_live_signals` | Read retained signals oldest-first with optional time/instrument filters and cursor pagination |
+| `get_live_signals` | Read retained signals in either direction with time, symbol, instrument ID, type and kind filters |
 
 ### Account and storage
 
@@ -320,9 +323,15 @@ replaces the secret stream URL; `revoke_live_stream` permanently disables it for
 `update_live` takes `runId` plus at least one of `visibility`, `name`, or `description`.
 `update_live_params` takes `runId` and a non-empty `params` object containing only declared strategy
 properties; changes take effect at an event boundary. `get_live_signals` accepts `runId`, optional
-`sinceMs`, `instrument`, opaque `cursor`, and `limit`; cursor takes precedence over `sinceMs`. Read
-oldest-first, pass returned `nextCursor` unchanged, and if retention expires a cursor, restart from
-the reported `availableSinceMs` (deduplicate `signalId` if combining with another signal feed).
+`sinceMs`, `instrument` or `instrumentId`, `type`, `kind`, `order`, `cursor`, and `limit` (up to 500).
+The cursor takes precedence over `sinceMs`. The default order is oldest first. Set `order=desc` for
+a newest-first read without waiting. Pass `nextCursor` unchanged with the same filters and order,
+even if the page is empty. Pause between empty polls. If retention expires a cursor, restart from
+the reported `availableSinceMs` where supplied, and deduplicate by `signalId` across feeds.
+
+Reuse the `etag` from `get_live_run` as `ifNoneMatch` to detect unchanged detail. The three
+`get_live_run_*` page tools accept `cursor` and `limit`. Preserve the original filters when
+you pass their returned `nextCursor` to another call.
 
 `send_live_command` takes an owned `runId`, non-blank `command`, and optional arbitrary JSON
 `properties` object. The strategy must implement `CommandRequestHandler`. Commands are transient,

@@ -1,5 +1,6 @@
 package com.qtsurfer.mcp.tool;
 
+import com.qtsurfer.api.client.model.StartLiveRequest;
 import io.modelcontextprotocol.server.McpServerFeatures.SyncToolSpecification;
 import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
@@ -62,8 +63,8 @@ class McpToolsTest {
   // ---- tool registration --------------------------------------------------
 
   @Test
-  void registersExactlyFiftyTwoTools() {
-    assertThat(tools).hasSize(52);
+  void registersExactlyFiftyFiveTools() {
+    assertThat(tools).hasSize(55);
   }
 
   @Test
@@ -77,15 +78,26 @@ class McpToolsTest {
         "get_job_status", "cancel_backtest", "get_equity_curve", "list_jobs",
         "submit_sweep", "get_sweep_status", "get_sweep_run_equity_curve", "cancel_sweep", "get_sweep_sensitivity",
         "list_strategies", "validate_strategy", "get_strategy", "delete_strategy", "get_strategy_code",
-        "get_account", "get_account_usage", "start_live", "attach_live_source", "detach_live_source", "get_live", "get_live_run", "stop_live", "rotate_live_stream", "revoke_live_stream", "list_live",
+        "get_account", "get_account_usage", "start_live", "attach_live_source", "detach_live_source", "get_live", "get_live_run", "get_live_run_deliveries", "get_live_run_instruments", "get_live_run_trades", "stop_live", "rotate_live_stream", "revoke_live_stream", "list_live",
         "list_public_live", "update_live", "update_live_params", "send_live_command", "get_live_signals");
+  }
+
+  @Test
+  void liveReviewToolsReturnEmptyPagesWithoutLosingTheirMeaning() {
+    var strategy = service.compileStrategy("class Example {}");
+    var run = service.startLive(strategy.strategyId(), new StartLiveRequest());
+    var args = Map.<String, Object>of("runId", run.getRunId());
+
+    assertThat(textOf(call("get_live_run_deliveries", args))).contains("Subscription deliveries:", "None.");
+    assertThat(textOf(call("get_live_run_instruments", args))).contains("Live instruments:", "None.");
+    assertThat(textOf(call("get_live_run_trades", args))).contains("Closed paper trades:", "None.");
   }
 
   @Test
   void accountToolsExposeLimitsAndSharedUsage() {
     assertThat(textOf(call("get_account", Map.of())))
         .contains("Account tier: free", "Shared storage max bytes: 10000000",
-            "Maximum Cartesian sweep combinations: 10000", "Maximum DEX import range hours: 168",
+            "Maximum Cartesian sweep combinations: 10000", "Maximum DEX import range hours: 168", "Collections max: 3",
             "Key scopes (enforced per protected operation):", "exchanges=[read]",
             "API key expires at: 2030-01-01T00:00Z");
     assertThat(textOf(call("get_account_usage", Map.of())))

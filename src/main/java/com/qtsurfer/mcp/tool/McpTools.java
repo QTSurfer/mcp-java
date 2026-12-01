@@ -31,7 +31,13 @@ import com.qtsurfer.api.client.model.LiveRunCompact;
 import com.qtsurfer.api.client.model.LiveRunDetail;
 import com.qtsurfer.api.client.model.LiveRunWithStream;
 import com.qtsurfer.api.client.model.LiveSignal;
+import com.qtsurfer.api.client.model.SignalDeliveryPage;
+import com.qtsurfer.api.client.model.LiveInstrumentPage;
+import com.qtsurfer.api.client.model.LiveTradePage;
 import com.qtsurfer.api.client.model.LiveSignalPage;
+import com.qtsurfer.api.sdk.LiveSignalsQuery;
+import com.qtsurfer.api.sdk.errors.QTSLiveSignalCursorExpiredError;
+import com.qtsurfer.api.sdk.LiveRunSnapshot;
 import com.qtsurfer.api.client.model.LiveStreamRevoked;
 import com.qtsurfer.api.client.model.LiveStreamUrl;
 import com.qtsurfer.api.client.model.LiveSourceRequest;
@@ -162,6 +168,9 @@ public final class McpTools {
         detachLiveSource(service),
         getLive(service),
         getLiveRun(service),
+        getLiveRunDeliveries(service),
+        getLiveRunInstruments(service),
+        getLiveRunTrades(service),
         stopLive(service),
         rotateLiveStream(service),
         revokeLiveStream(service),
@@ -210,6 +219,8 @@ public final class McpTools {
       value.append(" range=").append(valueOrUnknown(property.min())).append("..").append(valueOrUnknown(property.max()));
     }
     if (property.step() != null) value.append(" step=").append(property.step());
+    if (property.type() != null) value.append(" type=").append(property.type());
+    if (property.builtIn() != null) value.append(" builtIn=").append(property.builtIn());
     if (property.description() != null && !property.description().isBlank()) {
       value.append(" — ").append(property.description());
     }
@@ -1675,6 +1686,12 @@ public final class McpTools {
         .append("\nValidation: ").append(state.getValidation());
     if (state.getName() != null) text.append("\nName: ").append(state.getName());
     if (state.getLanguage() != null) text.append("\nLanguage: ").append(state.getLanguage().getValue());
+    if (state.getDeclaredProperties() != null && !state.getDeclaredProperties().isEmpty()) {
+      text.append("\nDeclared properties:");
+      for (var property : state.getDeclaredProperties()) {
+        text.append("\n- ").append(formatProperty(StrategyProperty.from(property)));
+      }
+    }
     if (state.getCompiledAt() != null) text.append("\nCompiled: ").append(state.getCompiledAt());
     if (state.getValidatedAt() != null) text.append("\nValidated: ").append(state.getValidatedAt());
     if (state.getRequiredSources() != null && !state.getRequiredSources().isEmpty()) {
@@ -1762,6 +1779,7 @@ public final class McpTools {
             + "API key expires at: " + (account.getApiKeyExpiresAt() == null
                 ? "not set" : account.getApiKeyExpiresAt()) + " (the current token keeps its own expiry)\n"
             + "Datasets max: " + account.getMaxDatasets() + "\n"
+            + "Collections max: " + valueOrUnknown(account.getMaxCollections()) + "\n"
             + "Dataset max bytes: " + account.getMaxDatasetBytes() + "\n"
             + "Maximum Cartesian sweep combinations: " + account.getMaxSweepCartesian() + "\n"
             + "Maximum DEX import range hours: " + valueOrUnknown(account.getMaxImportRangeHours()) + "\n"
@@ -2029,13 +2047,115 @@ public final class McpTools {
 
   private static SyncToolSpecification getLiveRun(BacktestingService service) {
     Tool tool = Tool.builder().name("get_live_run")
-        .description("Read one owned live run by runId, including updatedAtMs and optional current stats.")
-        .inputSchema(schema(Map.of("runId", prop("string", "Owned live run id")), List.of("runId"))).build();
+        .description("Read one owned live run, including attachment transitions. Reuse its etag as "
+            + "ifNoneMatch when checking for changes; an unchanged run returns no body.")
+        .inputSchema(schema(Map.of("runId", prop("string", "Owned live run id"),
+            "ifNoneMatch", prop("string", "ETag from an earlier read of this run")), List.of("runId"))).build();
     return new SyncToolSpecification(tool, (exchange, request) -> {
       try {
-        return text(formatLiveRun(service.getLiveRun(required(request.arguments(), "runId"))));
+        Map<String, Object> args = request.arguments();
+        LiveRunSnapshot snapshot = service.getLiveRun(required(args, "runId"), optional(args, "ifNoneMatch"));
+        String etag = snapshot.etag() == null ? "" : "\netag=" + snapshot.etag();
+        return snapshot.notModified() ? text("Live run unchanged." + etag)
+            : text(formatLiveRun(snapshot.run()) + etag);
       } catch (Exception e) {
         return error("Failed to read live run: " + e.getMessage());
+      }
+    });
+  }
+
+  private static SyncToolSpecification getLiveRunDeliveries(BacktestingService service) {
+    Tool tool = Tool.builder().name("get_live_run_deliveries")
+        .description("List subscription deliveries for an owned run. Filter by comma-separated status values. "
+            + "For another page, reuse the previous filters and pass nextCursor as cursor.")
+        .inputSchema(schema(mapOf("runId", prop("string", "Live run id"),
+            "status", prop("string", "Comma-separated PENDING, ATTACHED, REFUSED, EXPIRED or SKIPPED"),
+            "cursor", prop("string", "Opaque cursor from nextCursor"),
+            "limit", prop("integer", "Page size; maximum 100")), List.of("runId"))).build();
+    return new SyncToolSpecification(tool, (exchange, request) -> {
+      try {
+        Map<String, Object> args = request.arguments();
+        SignalDeliveryPage page = service.getLiveRunDeliveries(required(args, "runId"),
+            optional(args, "status"), optional(args, "cursor"), parseOptionalInteger(args.get("limit"), "limit"));
+        StringBuilder result = new StringBuilder("Subscription deliveries:\n");
+        if (page.getDeliveries().isEmpty()) result.append("None.\n");
+        for (var item : page.getDeliveries()) {
+          result.append("- noticeId=").append(item.getNoticeId()).append(" status=").append(item.getStatus())
+              .append(" subscriptionId=").append(item.getSubscriptionId()).append(" channelId=")
+              .append(item.getChannelId()).append(" channelName=").append(item.getChannelName())
+              .append(" source=").append(item.getSource()).append(" attachmentId=").append(item.getAttachmentId())
+              .append(" dueAtMs=").append(item.getDueAtMs()).append(" deliveredAtMs=").append(item.getDeliveredAtMs())
+              .append(" data=").append(item.getData()).append('\n');
+        }
+        appendNextCursor(result, page.getLinks() == null || page.getLinks().getNext() == null
+            ? null : page.getLinks().getNext().getHref());
+        return text(result.toString().stripTrailing());
+      } catch (Exception e) {
+        return error("Failed to read subscription deliveries: " + e.getMessage());
+      }
+    });
+  }
+
+  private static SyncToolSpecification getLiveRunInstruments(BacktestingService service) {
+    Tool tool = Tool.builder().name("get_live_run_instruments")
+        .description("List instruments an owned run is or has been reading, active instruments first. "
+            + "For another page, reuse the previous filters and pass nextCursor as cursor.")
+        .inputSchema(schema(mapOf("runId", prop("string", "Live run id"),
+            "cursor", prop("string", "Opaque cursor from nextCursor"),
+            "limit", prop("integer", "Page size; maximum 200")), List.of("runId"))).build();
+    return new SyncToolSpecification(tool, (exchange, request) -> {
+      try {
+        Map<String, Object> args = request.arguments();
+        LiveInstrumentPage page = service.getLiveRunInstruments(required(args, "runId"),
+            optional(args, "cursor"), parseOptionalInteger(args.get("limit"), "limit"));
+        StringBuilder result = new StringBuilder("Live instruments:\n");
+        if (page.getInstruments().isEmpty()) result.append("None.\n");
+        for (var item : page.getInstruments()) {
+          result.append("- id=").append(item.getId()).append(" symbol=").append(item.getSymbol())
+              .append(" name=").append(item.getName()).append(" source=").append(item.getSource())
+              .append(" attachment=").append(item.getAttachment())
+              .append(" firstSignalAtMs=").append(item.getFirstSignalAtMs())
+              .append(" lastSignalAtMs=").append(item.getLastSignalAtMs()).append(" paper=").append(item.getPaper())
+              .append('\n');
+        }
+        appendNextCursor(result, page.getLinks() == null || page.getLinks().getNext() == null
+            ? null : page.getLinks().getNext().getHref());
+        return text(result.toString().stripTrailing());
+      } catch (Exception e) {
+        return error("Failed to read live instruments: " + e.getMessage());
+      }
+    });
+  }
+
+  private static SyncToolSpecification getLiveRunTrades(BacktestingService service) {
+    Tool tool = Tool.builder().name("get_live_run_trades")
+        .description("List closed paper trades, newest first. Optionally filter by symbols or instrument IDs. "
+            + "For another page, reuse the previous filters and pass nextCursor as cursor.")
+        .inputSchema(schema(mapOf("runId", prop("string", "Live run id"),
+            "instrument", prop("string", "Comma-separated symbols, excluding instrumentId"),
+            "instrumentId", prop("string", "Comma-separated IDs, excluding instrument"),
+            "cursor", prop("string", "Opaque cursor from nextCursor"),
+            "limit", prop("integer", "Page size; maximum 500")), List.of("runId"))).build();
+    return new SyncToolSpecification(tool, (exchange, request) -> {
+      try {
+        Map<String, Object> args = request.arguments();
+        LiveTradePage page = service.getLiveRunTrades(required(args, "runId"),
+            optional(args, "instrument"), optional(args, "instrumentId"), optional(args, "cursor"), parseOptionalInteger(args.get("limit"), "limit"));
+        StringBuilder result = new StringBuilder("Closed paper trades:\n");
+        if (page.getTrades().isEmpty()) result.append("None.\n");
+        for (var item : page.getTrades()) {
+          result.append("- tradeId=").append(item.getTradeId()).append(" account=").append(item.getAccount())
+              .append(" instrument=").append(item.getInstrument()).append(" side=").append(item.getSide())
+              .append(" openedAtMs=").append(item.getOpenedAtMs()).append(" closedAtMs=").append(item.getClosedAtMs())
+              .append(" heldMs=").append(item.getHeldMs()).append(" enterAmount=").append(item.getEnterAmount())
+              .append(" exitAmount=").append(item.getExitAmount()).append(" pnl=").append(item.getPnl())
+              .append(" gainPct=").append(item.getGainPct()).append('\n');
+        }
+        appendNextCursor(result, page.getLinks() == null || page.getLinks().getNext() == null
+            ? null : page.getLinks().getNext().getHref());
+        return text(result.toString().stripTrailing());
+      } catch (Exception e) {
+        return error("Failed to read closed paper trades: " + e.getMessage());
       }
     });
   }
@@ -2086,7 +2206,9 @@ public final class McpTools {
           result.append("- runId=").append(run.getRunId()).append(" strategyId=")
               .append(run.getStrategyId()).append(" stage=").append(run.getStage())
               .append(" state=").append(run.getState()).append(" desired=")
-              .append(run.getDesired()).append('\n');
+              .append(run.getDesired());
+          if (run.getNames() != null && !run.getNames().isEmpty()) result.append(" names=").append(run.getNames());
+          result.append('\n');
         }
         appendNextCursor(result, page.getLinks() == null || page.getLinks().getNext() == null
             ? null : page.getLinks().getNext().getHref());
@@ -2208,26 +2330,31 @@ public final class McpTools {
 
   private static SyncToolSpecification getLiveSignals(BacktestingService service) {
     Tool tool = Tool.builder().name("get_live_signals")
-        .description("Read retained signals oldest-first. Omit cursor for the first page; when "
-            + "nextCursor is returned, pass it unchanged to fetch the next page. cursor takes "
-            + "precedence over sinceMs. Use sinceMs for an initial time-based read and optionally "
-            + "filter by instrument or type. Use type=system for strategy detach records. Retention advances; if a cursor expires, restart from the "
-            + "availableSinceMs reported by the API. Signal relay must have been enabled on the run.")
+        .description("Read retained signals oldest first, or set order=desc for newest first without waiting. "
+            + "Use either instrument or instrumentId, and optionally filter by type and kind. "
+            + "Reuse your filters and order with nextCursor, even when a filtered page is empty. "
+            + "A cursor takes precedence over sinceMs. On 410 restart from availableSinceMs when supplied. "
+            + "Pause between empty polling reads. Signal relay is optional.")
         .inputSchema(schema(mapOf("runId", prop("string", "Live run id"),
             "sinceMs", prop("integer", "Initial inclusive event timestamp in epoch milliseconds"),
-            "instrument", prop("string", "Optional instrument filter"),
-            "type", prop("string", "Optional signal type, for example system for strategy detach"),
-            "cursor", prop("string", "Opaque continuation cursor; takes precedence over sinceMs"),
-            "limit", prop("integer", "Page size; API default applies when omitted")), List.of("runId"))).build();
+            "instrument", prop("string", "Symbol filter, exclusive with instrumentId"),
+            "instrumentId", prop("string", "Comma-separated case-sensitive instrument IDs"),
+            "type", prop("string", "Comma-separated signal types, including system for strategy detach"),
+            "kind", prop("string", "Comma-separated exact kinds, such as BUY or SELL"),
+            "order", prop("string", "asc (default) or desc"),
+            "cursor", prop("string", "Opaque nextCursor; takes precedence over sinceMs"),
+            "limit", prop("integer", "Page size, up to 500; default 20")), List.of("runId"))).build();
     return new SyncToolSpecification(tool, (exchange, request) -> {
       try {
         Map<String, Object> args = request.arguments();
         Integer limit = parseOptionalInteger(args.get("limit"), "limit");
-        if (limit != null) limit = Math.min(100, Math.max(1, limit));
-        LiveSignalPage page = service.getLiveSignals(required(args, "runId"),
-            asLong(args.get("sinceMs")), optional(args, "instrument"), optional(args, "cursor"),
-            limit, optional(args, "type"));
-        StringBuilder result = new StringBuilder("Retained signals (oldest first):\n");
+        LiveSignalsQuery query = LiveSignalsQuery.builder().sinceMs(asLong(args.get("sinceMs")))
+            .instrument(optional(args, "instrument")).instrumentId(optional(args, "instrumentId"))
+            .type(optional(args, "type")).kind(optional(args, "kind")).order(optional(args, "order"))
+            .cursor(optional(args, "cursor")).limit(limit).build();
+        LiveSignalPage page = service.getLiveSignals(required(args, "runId"), query);
+        StringBuilder result = new StringBuilder("Retained signals (")
+            .append("desc".equals(query.order()) ? "newest first" : "oldest first").append("):\n");
         if (page.getSignals().isEmpty()) result.append("None.\n");
         for (LiveSignal signal : page.getSignals()) {
           result.append("- signalId=").append(signal.getSignalId()).append(" eventTsMs=")
@@ -2245,6 +2372,11 @@ public final class McpTools {
         appendNextCursor(result, page.getLinks() == null || page.getLinks().getNext() == null
             ? null : page.getLinks().getNext().getHref());
         return text(result.toString().stripTrailing());
+      } catch (QTSLiveSignalCursorExpiredError expired) {
+        String restart = expired.getAvailableSinceMs().isPresent()
+            ? " Use sinceMs=" + expired.getAvailableSinceMs().getAsLong() + " to restart."
+            : " Restart without cursor to read the available window.";
+        return error("Retained-signal cursor expired." + restart);
       } catch (Exception e) {
         return error("Failed to read retained signals: " + e.getMessage());
       }
@@ -2284,6 +2416,14 @@ public final class McpTools {
         result += "\n- " + attachment.getAttachmentId() + " " + attachment.getState();
         if (attachment.getReason() != null) result += " reason=" + attachment.getReason();
         if (attachment.getMessage() != null) result += " — " + attachment.getMessage();
+        if (attachment.getData() != null && !attachment.getData().isEmpty()) result += " data=" + attachment.getData();
+        if (attachment.getTransitions() != null) {
+          for (var transition : attachment.getTransitions()) {
+            result += "\n  " + transition.getState() + " atMs=" + transition.getAtMs();
+            if (transition.getReason() != null) result += " reason=" + transition.getReason();
+            if (transition.getMessage() != null) result += " — " + transition.getMessage();
+          }
+        }
       }
     }
     if (run.getStats() != null) result += "\nStats: " + run.getStats();

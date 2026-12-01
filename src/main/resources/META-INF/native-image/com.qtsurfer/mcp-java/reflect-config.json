@@ -2840,5 +2840,19 @@
   { "name": "com.qtsurfer.api.client.model.CollectionDeleted", "allDeclaredConstructors": true, "allDeclaredMethods": true, "allDeclaredFields": true },
   { "name": "com.qtsurfer.api.client.model.CollectionDeleted$DeletedEnum", "allDeclaredConstructors": true, "allDeclaredMethods": true, "allDeclaredFields": true },
   { "name": "com.qtsurfer.api.client.model.DatasetMoveRequest", "allDeclaredConstructors": true, "allDeclaredMethods": true, "allDeclaredFields": true },
-  { "name": "com.qtsurfer.api.client.model.StrategyLanguage", "allDeclaredConstructors": true, "allDeclaredMethods": true, "allDeclaredFields": true }
+  { "name": "com.qtsurfer.api.client.model.StrategyLanguage", "allDeclaredConstructors": true, "allDeclaredMethods": true, "allDeclaredFields": true },
+  { "name": "com.qtsurfer.api.client.model.DeclaredProperty$TypeEnum", "allDeclaredConstructors": true, "allDeclaredMethods": true, "allDeclaredFields": true },
+  { "name": "com.qtsurfer.api.client.model.LiveAttachmentTransition", "allDeclaredConstructors": true, "allDeclaredMethods": true, "allDeclaredFields": true },
+  { "name": "com.qtsurfer.api.client.model.LiveInstrument", "allDeclaredConstructors": true, "allDeclaredMethods": true, "allDeclaredFields": true },
+  { "name": "com.qtsurfer.api.client.model.LiveInstrumentAttachment", "allDeclaredConstructors": true, "allDeclaredMethods": true, "allDeclaredFields": true },
+  { "name": "com.qtsurfer.api.client.model.LiveInstrumentPage", "allDeclaredConstructors": true, "allDeclaredMethods": true, "allDeclaredFields": true },
+  { "name": "com.qtsurfer.api.client.model.LiveInstrumentPaper", "allDeclaredConstructors": true, "allDeclaredMethods": true, "allDeclaredFields": true },
+  { "name": "com.qtsurfer.api.client.model.LiveInstrumentSource", "allDeclaredConstructors": true, "allDeclaredMethods": true, "allDeclaredFields": true },
+  { "name": "com.qtsurfer.api.client.model.LiveTrade", "allDeclaredConstructors": true, "allDeclaredMethods": true, "allDeclaredFields": true },
+  { "name": "com.qtsurfer.api.client.model.LiveTradeInstrument", "allDeclaredConstructors": true, "allDeclaredMethods": true, "allDeclaredFields": true },
+  { "name": "com.qtsurfer.api.client.model.LiveTradePage", "allDeclaredConstructors": true, "allDeclaredMethods": true, "allDeclaredFields": true },
+  { "name": "com.qtsurfer.api.client.model.SignalDelivery", "allDeclaredConstructors": true, "allDeclaredMethods": true, "allDeclaredFields": true },
+  { "name": "com.qtsurfer.api.client.model.SignalDeliveryPage", "allDeclaredConstructors": true, "allDeclaredMethods": true, "allDeclaredFields": true },
+  { "name": "com.qtsurfer.api.client.model.SignalNoticeSource", "allDeclaredConstructors": true, "allDeclaredMethods": true, "allDeclaredFields": true },
+  { "name": "com.qtsurfer.api.client.model.SignalNoticeSource$VenueTypeEnum", "allDeclaredConstructors": true, "allDeclaredMethods": true, "allDeclaredFields": true }
 ]

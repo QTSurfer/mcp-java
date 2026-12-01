@@ -38,7 +38,11 @@ import com.qtsurfer.api.client.model.LiveRun;
 import com.qtsurfer.api.client.model.LiveRunCompact;
 import com.qtsurfer.api.client.model.LiveRunDetail;
 import com.qtsurfer.api.client.model.LiveRunWithStream;
+import com.qtsurfer.api.client.model.SignalDeliveryPage;
+import com.qtsurfer.api.client.model.LiveInstrumentPage;
+import com.qtsurfer.api.client.model.LiveTradePage;
 import com.qtsurfer.api.client.model.LiveSignalPage;
+import com.qtsurfer.api.sdk.LiveRunSnapshot;
 import com.qtsurfer.api.client.model.LiveStreamRevoked;
 import com.qtsurfer.api.client.model.LiveStreamUrl;
 import com.qtsurfer.api.client.model.PublicLiveListResponse;
@@ -161,6 +165,31 @@ public class SdkBacktestingService implements BacktestingService {
   @Override
   public LiveRunDetail getLiveRun(String runId) {
     return qts.getLiveRun(runId);
+  }
+
+  @Override
+  public SignalDeliveryPage getLiveRunDeliveries(String runId, String status, String cursor, Integer limit) {
+    return qts.getLiveRunDeliveries(runId, status, cursor, limit);
+  }
+
+  @Override
+  public LiveInstrumentPage getLiveRunInstruments(String runId, String cursor, Integer limit) {
+    return qts.getLiveRunInstruments(runId, cursor, limit);
+  }
+
+  @Override
+  public LiveTradePage getLiveRunTrades(String runId, String instrument, String instrumentId, String cursor, Integer limit) {
+    return qts.getLiveRunTrades(runId, instrument, instrumentId, cursor, limit);
+  }
+
+  @Override
+  public LiveRunSnapshot getLiveRun(String runId, String ifNoneMatch) {
+    return qts.getLiveRun(runId, ifNoneMatch);
+  }
+
+  @Override
+  public LiveSignalPage getLiveSignals(String runId, LiveSignalsQuery query) {
+    return qts.getLiveSignals(runId, query);
   }
 
   @Override
@@ -306,9 +335,7 @@ public class SdkBacktestingService implements BacktestingService {
     try {
       Strategy strategy = qts.compile(strategyCode).join();
       return new StrategyCompilation(strategy.id(), strategy.declaredProperties().stream()
-          .map(property -> new StrategyProperty(property.getName(), property.getDescription(),
-              property.getDefaultValue(), property.getReflected(), property.getMin(), property.getMax(),
-              property.getStep()))
+          .map(StrategyProperty::from)
           .toList(), strategy.requires(), strategy.name(), strategy.language());
     } catch (Exception e) {
       throw new RuntimeException("Compilation failed: " + rootMessage(e), e);

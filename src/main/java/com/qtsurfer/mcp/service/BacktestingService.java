@@ -23,7 +23,12 @@ import com.qtsurfer.api.client.model.LiveRun;
 import com.qtsurfer.api.client.model.LiveRunCompact;
 import com.qtsurfer.api.client.model.LiveRunDetail;
 import com.qtsurfer.api.client.model.LiveRunWithStream;
+import com.qtsurfer.api.client.model.SignalDeliveryPage;
+import com.qtsurfer.api.client.model.LiveInstrumentPage;
+import com.qtsurfer.api.client.model.LiveTradePage;
 import com.qtsurfer.api.client.model.LiveSignalPage;
+import com.qtsurfer.api.sdk.LiveSignalsQuery;
+import com.qtsurfer.api.sdk.LiveRunSnapshot;
 import com.qtsurfer.api.client.model.LiveStreamRevoked;
 import com.qtsurfer.api.client.model.LiveStreamUrl;
 import com.qtsurfer.api.client.model.DataSourceType;
@@ -336,6 +341,21 @@ public interface BacktestingService {
 
   LiveRunDetail getLiveRun(String runId);
 
+  /** Read live-run details conditionally using an ETag from an earlier read. */
+  default LiveRunSnapshot getLiveRun(String runId, String ifNoneMatch) {
+    return new LiveRunSnapshot(false, null, getLiveRun(runId));
+  }
+
+  /** Read one page of subscription deliveries for a live run. */
+  SignalDeliveryPage getLiveRunDeliveries(String runId, String status, String cursor, Integer limit);
+
+  /** Read one page of instruments a run is or has been reading. */
+  LiveInstrumentPage getLiveRunInstruments(String runId, String cursor, Integer limit);
+
+  /** Read one page of closed trades from a paper run. */
+  LiveTradePage getLiveRunTrades(
+      String runId, String instrument, String instrumentId, String cursor, Integer limit);
+
   LiveRun stopLive(String strategyId);
 
   LiveStreamUrl rotateLiveStream(String runId);
@@ -359,5 +379,10 @@ public interface BacktestingService {
   default LiveSignalPage getLiveSignals(String runId, Long sinceMs, String instrument,
       String cursor, Integer limit, String type) {
     return getLiveSignals(runId, sinceMs, instrument, cursor, limit);
+  }
+
+  /** Read retained signals using the full set of REST query filters. */
+  default LiveSignalPage getLiveSignals(String runId, LiveSignalsQuery query) {
+    return getLiveSignals(runId, query.sinceMs(), query.instrument(), query.cursor(), query.limit(), query.type());
   }
 }

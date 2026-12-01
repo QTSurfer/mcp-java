@@ -31,6 +31,9 @@ import com.qtsurfer.api.client.model.LiveRunCompact;
 import com.qtsurfer.api.client.model.LiveRunDetail;
 import com.qtsurfer.api.client.model.LiveRunWithStream;
 import com.qtsurfer.api.client.model.LiveSource;
+import com.qtsurfer.api.client.model.SignalDeliveryPage;
+import com.qtsurfer.api.client.model.LiveInstrumentPage;
+import com.qtsurfer.api.client.model.LiveTradePage;
 import com.qtsurfer.api.client.model.LiveSignalPage;
 import com.qtsurfer.api.client.model.LiveStreamRevoked;
 import com.qtsurfer.api.client.model.LiveStreamUrl;
@@ -111,7 +114,7 @@ public class BacktestingServiceStub implements BacktestingService {
     return new Account().userId("stub-user").tier("free")
         .scopes(Map.of("exchanges", List.of("read"), "backtests", List.of("read", "execute")))
         .apiKeyExpiresAt(OffsetDateTime.parse("2030-01-01T00:00:00Z"))
-        .maxDatasets(10).maxDatasetBytes(1_000_000L).maxTotalStorageBytes(10_000_000L)
+        .maxDatasets(10).maxCollections(3).maxDatasetBytes(1_000_000L).maxTotalStorageBytes(10_000_000L)
         .maxSweepCartesian(10_000).maxImportRangeHours(168);
   }
 
@@ -204,6 +207,24 @@ public class BacktestingServiceStub implements BacktestingService {
     attachment.state("DETACHING").reason("OWNER").effectiveAtMs(effectiveAtMs);
     return new LiveAttachmentAccepted().attachmentId(attachmentId)
         .state(LiveAttachmentAccepted.StateEnum.DETACHING).effectiveAtMs(effectiveAtMs);
+  }
+
+  @Override
+  public SignalDeliveryPage getLiveRunDeliveries(String runId, String status, String cursor, Integer limit) {
+    getLiveRun(runId);
+    return new SignalDeliveryPage().deliveries(List.of());
+  }
+
+  @Override
+  public LiveInstrumentPage getLiveRunInstruments(String runId, String cursor, Integer limit) {
+    getLiveRun(runId);
+    return new LiveInstrumentPage().instruments(List.of());
+  }
+
+  @Override
+  public LiveTradePage getLiveRunTrades(String runId, String instrument, String instrumentId, String cursor, Integer limit) {
+    getLiveRun(runId);
+    return new LiveTradePage().trades(List.of());
   }
 
   @Override
