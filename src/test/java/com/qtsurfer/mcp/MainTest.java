@@ -54,6 +54,8 @@ class MainTest {
     assertThat(out)
         .contains("qtsurfer-mcp-java")
         .contains("--apikey")
+        .contains("--proxy")
+        .contains("QTSURFER_PROXY")
         .contains("QTSURFER_APIKEY")
         .contains("--download-root")
         .contains("QTSURFER_DOWNLOAD_ROOT")

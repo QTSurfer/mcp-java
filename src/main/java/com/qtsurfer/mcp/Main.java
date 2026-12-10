@@ -34,9 +34,18 @@ import javax.net.ssl.X509TrustManager;
  *     --apikey &lt;key&gt;       Long-lived API key (default: QTSURFER_APIKEY env var)
  *     --upload-root &lt;dir&gt;  Permit dataset upload files only beneath this directory
  *     --download-root &lt;dir&gt; Permit market-data output only beneath this directory
+ *     --proxy &lt;url&gt;        HTTP egress proxy, e.g. {@code http://proxy:3128}
+ *                           (default: {@code QTSURFER_PROXY}, else
+ *                           {@code https_proxy}/{@code http_proxy} env vars,
+ *                           else {@code https.proxyHost} JVM properties)
  *     --stub                Use the in-memory stub instead of the real SDK
  *                           (useful for local testing without a QTSurfer account)
  * </pre>
+ *
+ * <h2>HTTP proxy</h2>
+ * {@code HttpClient} does not read proxy env vars, and a native image ignores
+ * {@code -Dhttps.proxyHost} JVM options, so without this the server cannot
+ * authenticate behind an HTTP egress proxy. See {@link ProxyConfig}.
  *
  * <h2>Authentication</h2>
  * The server reads a long-lived API key from {@code QTSURFER_APIKEY} (or the
@@ -89,7 +98,24 @@ public class Main {
     String apikey = getArg(args, "--apikey", env("QTSURFER_APIKEY", null));
     String uploadRoot = getArg(args, "--upload-root", env("QTSURFER_UPLOAD_ROOT", null));
     String downloadRoot = getArg(args, "--download-root", env("QTSURFER_DOWNLOAD_ROOT", null));
+    String proxyArg = getArg(args, "--proxy", env("QTSURFER_PROXY", null));
     boolean stub  = hasFlag(args, "--stub");
+
+    // Install the egress proxy (if any) BEFORE any HttpClient is created:
+    // the SDK's generated client builds its own clients, which pick up the
+    // JVM-default ProxySelector installed here. Must precede authenticate().
+    java.util.Optional<ProxyConfig> proxy;
+    try {
+      proxy = ProxyConfig.fromEnvironment(proxyArg);
+    } catch (IllegalArgumentException e) {
+      System.err.println("error: invalid proxy: " + e.getMessage());
+      return 2;
+    }
+    proxy.ifPresent(p -> {
+      p.apply();
+      log.info("Using HTTP proxy {} (NO_PROXY: {})", p.hostForLog(),
+          p.noProxyHosts().isEmpty() ? "(none)" : String.join(",", p.noProxyHosts()));
+    });
 
     McpServerRunner runner;
     if (stub) {
@@ -108,7 +134,7 @@ public class Main {
       log.info("Connecting to QTSurfer API at {}", url);
       AuthenticatedClient qts;
       try {
-        qts = authenticate(apikey, url);
+        qts = authenticate(apikey, url, proxy);
       } catch (QTSAuthError e) {
         System.err.println("error: authentication failed: " + e.getMessage());
         String hint = e.getAuthTokenRejected()
@@ -154,9 +180,19 @@ public class Main {
    * {@link AuthenticatedClient}.
    */
   static AuthenticatedClient authenticate(String apikey, String baseUrl) {
+    return authenticate(apikey, baseUrl, java.util.Optional.empty());
+  }
+
+  static AuthenticatedClient authenticate(String apikey, String baseUrl,
+      java.util.Optional<ProxyConfig> proxy) {
     authCount.incrementAndGet();
-    AuthOptions opts = AuthOptions.builder().baseUrl(baseUrl).build();
-    return QTSurfer.authenticate(apikey, opts);
+    AuthOptions.Builder builder = AuthOptions.builder().baseUrl(baseUrl);
+    // The SDK honours a custom HttpClient for dataset uploads (and the
+    // compile client); the generated API client instead picks up the
+    // JVM-default ProxySelector installed in run(), so both paths are
+    // covered only when the caller applied the proxy before this call.
+    proxy.ifPresent(p -> builder.httpClient(p.newHttpClient()));
+    return QTSurfer.authenticate(apikey, builder.build());
   }
 
   /**
@@ -251,6 +287,10 @@ public class Main {
     System.out.println("                       (default: QTSURFER_UPLOAD_ROOT; disabled when absent)");
     System.out.println("  --download-root <dir> Permit market-data output only beneath this directory");
     System.out.println("                       (default: QTSURFER_DOWNLOAD_ROOT; disabled when absent)");
+    System.out.println("  --proxy <url>        HTTP egress proxy, e.g. http://proxy:3128");
+    System.out.println("                       (default: QTSURFER_PROXY, else https_proxy/http_proxy");
+    System.out.println("                       env vars, else https.proxyHost JVM properties;");
+    System.out.println("                       NO_PROXY/no_proxy hosts bypass it)");
     System.out.println("  --stub               Use in-memory stub (no backend required)");
     System.out.println("  --help               Print this message and exit");
     System.out.println();
