@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added ✨
+
+- HTTP egress-proxy support (issue #15): `--proxy <url>` / `QTSURFER_PROXY`,
+  falling back to `https_proxy` / `http_proxy` env vars (and `NO_PROXY`) and
+  to `-Dhttps.proxyHost` JVM properties in fat-JAR mode. Previously the
+  server exited at startup with `authenticate() failed: HTTP 0` behind a
+  proxy even with a valid API key, because `HttpClient` ignores proxy env
+  vars and a native image ignores JVM proxy options.
+
 ## [0.28.0] — 2026-12-01
 
 ### Added ✨

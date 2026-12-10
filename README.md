@@ -88,6 +88,19 @@ the MCP client's environment before restarting. Protected tools also return 403
 `insufficient_scope` when the key lacks a specific operation grant; add the named
 `resource:action` scope and obtain a new token before retrying.
 
+### HTTP proxy
+
+In an environment where all egress goes through an HTTP proxy, pass it with
+`--proxy <url>` or the `QTSURFER_PROXY` env var (e.g. `http://proxy:3128`).
+Without an explicit value the server also honours `https_proxy` /
+`http_proxy` (and `NO_PROXY` for hosts that bypass the proxy), and, in
+fat-JAR mode, the `-Dhttps.proxyHost` / `-Dhttps.proxyPort` JVM options.
+`HttpClient` does not read those env vars on its own, and a native image
+ignores the JVM options, so the server installs the proxy as the JVM-default
+proxy selector on startup. Proxy credentials in the URL
+(`http://user:pass@proxy:3128`) are used for proxy authentication only and
+are never logged.
+
 ### Claude Code (`~/.claude.json`)
 
 **Native binary:**
@@ -155,6 +168,10 @@ Options:
                        (default: QTSURFER_UPLOAD_ROOT; disabled when absent)
   --download-root <dir> Permit market-data output only beneath this directory
                        (default: QTSURFER_DOWNLOAD_ROOT; disabled when absent)
+  --proxy <url>        HTTP egress proxy, e.g. http://proxy:3128
+                       (default: QTSURFER_PROXY, else https_proxy/http_proxy
+                       env vars, else https.proxyHost JVM properties;
+                       NO_PROXY/no_proxy hosts bypass it)
   --stub               Use in-memory stub (no backend required)
   --help               Print this message and exit
 
