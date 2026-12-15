@@ -14,6 +14,6 @@
 
 FROM eclipse-temurin:21-jre-alpine
 WORKDIR /app
-COPY target/mcp-*.jar app.jar
+COPY target/mcp-java-*-all.jar app.jar
 ENV QTS_URL=https://api.qtsurfer.com/v1
 ENTRYPOINT ["java", "-jar", "app.jar"]

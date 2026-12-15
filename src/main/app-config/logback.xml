@@ -1,5 +1,10 @@
 <configuration>
   <!--
+    Logging config for the standalone server only: it is bundled into the fat JAR (shade
+    IncludeResourceTransformer) and the native image (native profile), never into the thin
+    library JAR, so an embedding application keeps control of its own logging.
+    Mirrored for tests by src/test/resources/logback-test.xml — keep them in sync.
+
     MCP stdio transport: stdout is reserved for JSON-RPC.
     All logs must go to stderr so they never corrupt the protocol stream.
   -->

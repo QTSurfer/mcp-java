@@ -60,7 +60,7 @@
         <!--
             Jackson 3 JSON mapper registered via ServiceLoader (McpJsonDefaults.getMapper()).
             Separate from the Jackson 2 the SDK client may pull transitively; no classpath
-            conflict since this JAR is a standalone process.
+            conflict because Jackson 3 lives in its own package (tools.jackson).
         -->
         <dependency>
             <groupId>io.modelcontextprotocol.sdk</groupId>
@@ -68,16 +68,23 @@
             <version>${mcp.version}</version>
         </dependency>
 
-        <!-- Logging -->
+        <!-- Logging: the API is a regular dependency, the backend is not. -->
         <dependency>
             <groupId>org.slf4j</groupId>
             <artifactId>slf4j-api</artifactId>
             <version>${slf4j.version}</version>
         </dependency>
+        <!--
+            Logging backend for the standalone server (fat JAR, native image, tests) only.
+            optional=true keeps it on this project's own classpath (so the shade and native
+            builds still bundle it) but out of the dependency POM that library consumers
+            resolve — an embedding application brings its own SLF4J binding.
+        -->
         <dependency>
             <groupId>ch.qos.logback</groupId>
             <artifactId>logback-classic</artifactId>
             <version>${logback.version}</version>
+            <optional>true</optional>
         </dependency>
 
         <!-- Test -->
@@ -109,7 +116,10 @@
 
     <build>
         <resources>
-            <!-- Regular resources: no filtering (avoids expanding ${...} in logback.xml etc.) -->
+            <!--
+                Regular resources: no filtering. logback.xml deliberately lives in
+                src/main/app-config instead — see the shade and native configuration below.
+            -->
             <resource>
                 <directory>src/main/resources</directory>
                 <filtering>false</filtering>
@@ -155,9 +165,8 @@
                 <version>3.11.2</version>
                 <configuration>
                     <!--
-                        This is an application rather than a library, so no javadoc jar is
-                        attached and no site is published. The plugin is here purely as a
-                        correctness check: broken @link targets, malformed HTML and an @param
+                        No javadoc jar is attached and no site is published. The plugin is here
+                        purely as a correctness check: broken @link targets, malformed HTML and an @param
                         naming a parameter that does not exist fail the build. A missing comment
                         does not, which is what -missing buys.
                     -->
@@ -197,7 +206,11 @@
                     </execution>
                 </executions>
             </plugin>
-            <!-- Fat JAR: java -jar qtsurfer-mcp-java.jar -->
+            <!--
+                Fat JAR: java -jar target/mcp-java-<version>-all.jar
+                Attached with the "all" classifier so the main artifact stays the thin library
+                jar with a regular dependency POM (consumable through JitPack / Maven).
+            -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-shade-plugin</artifactId>
@@ -208,13 +221,22 @@
                         <goals><goal>shade</goal></goals>
                         <configuration>
                             <createDependencyReducedPom>false</createDependencyReducedPom>
-                            <shadedArtifactAttached>false</shadedArtifactAttached>
+                            <shadedArtifactAttached>true</shadedArtifactAttached>
+                            <shadedClassifierName>all</shadedClassifierName>
                             <transformers>
                                 <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
                                     <mainClass>com.qtsurfer.mcp.Main</mainClass>
                                 </transformer>
                                 <!-- Required: merge ServiceLoader META-INF/services (MCP JSON mapper) -->
                                 <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
+                                <!--
+                                    Standalone logging config goes into the fat JAR only: a logback.xml
+                                    inside the thin library jar would hijack an embedder's logging.
+                                -->
+                                <transformer implementation="org.apache.maven.plugins.shade.resource.IncludeResourceTransformer">
+                                    <resource>logback.xml</resource>
+                                    <file>${project.basedir}/src/main/app-config/logback.xml</file>
+                                </transformer>
                             </transformers>
                             <filters>
                                 <filter>
@@ -251,11 +273,38 @@
             src/main/resources/META-INF/native-image/. Common libs (logback, jackson,
             ssl) are covered by the GraalVM Reachability Metadata Repository.
             Use Dockerfile.native to build for Linux x86_64 on any host with GraalVM 21+.
+            The standalone logback.xml is added to the classes only here (logback is
+            initialized at image build time and must find it, or it would fall back to
+            logging on stdout and corrupt the stdio transport).
         -->
         <profile>
             <id>native</id>
             <build>
                 <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-resources-plugin</artifactId>
+                        <version>3.4.0</version>
+                        <executions>
+                            <execution>
+                                <id>copy-standalone-logback</id>
+                                <phase>process-resources</phase>
+                                <goals><goal>copy-resources</goal></goals>
+                                <configuration>
+                                    <outputDirectory>${project.build.outputDirectory}</outputDirectory>
+                                    <resources>
+                                        <resource>
+                                            <directory>src/main/app-config</directory>
+                                            <filtering>false</filtering>
+                                            <includes>
+                                                <include>logback.xml</include>
+                                            </includes>
+                                        </resource>
+                                    </resources>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
                     <plugin>
                         <groupId>org.graalvm.buildtools</groupId>
                         <artifactId>native-maven-plugin</artifactId>

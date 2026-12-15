@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added ✨
+
+- `com.qtsurfer:mcp-java` can be consumed as a Maven library (for example through JitPack as
+  `com.github.QTSurfer:mcp-java:<tag>`): the main artifact is now a thin jar with a regular
+  dependency POM. `jitpack.yml` pins JDK 21 and skips tests and the native build.
+- `McpServerRunner.INSTRUCTIONS` exposes the server-instructions text, so a project embedding
+  `McpTools.build(...)` can advertise the same guidance.
+
+### Changed 🔄
+
+- The runnable fat JAR is now attached with the `all` classifier
+  (`target/mcp-java-<version>-all.jar`) instead of replacing the main artifact. Released
+  assets (`qtsurfer-mcp-java.jar`, `qtsurfer-mcp-java-<tag>.jar`), the Docker image and the
+  native binaries are unchanged.
+- `logback-classic` is an optional dependency and `logback.xml` moved to
+  `src/main/app-config/`: the fat JAR, the native image and the tests still log to stderr as
+  before, but the library jar no longer carries a logging backend or configuration that would
+  override an embedding application's own.
+
 ## [0.28.1] — 2026-12-10
 
 ### Added ✨

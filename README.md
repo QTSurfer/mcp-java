@@ -573,7 +573,8 @@ git clone https://github.com/QTSurfer/mcp-java.git
 cd mcp-java
 
 # Fat JAR
-mvn package -DskipTests          # → target/mcp-java-*.jar
+mvn package -DskipTests          # → target/mcp-java-<version>-all.jar (runnable);
+                                 #   target/mcp-java-<version>.jar is the thin library jar
 
 # Unit + integration tests
 mvn verify
@@ -587,6 +588,27 @@ docker cp $(docker create qtsurfer/mcp-native):/app/qtsurfer-mcp ./qtsurfer-mcp
 ```
 
 Requires JDK 21+ (GraalVM for native) and Maven 3.8+.
+
+## Use as a library
+
+Besides the standalone server, `mcp-java` is a regular Maven artifact that another JVM project can embed. The main artifact is a thin jar with a normal dependency POM (the QTSurfer SDK, the MCP SDK and Jackson 3 come in transitively). It brings **no logging backend** and no `logback.xml` — only the SLF4J API — so the host application keeps control of its own logging. [JitPack](https://jitpack.io/#QTSurfer/mcp-java) builds it from any release tag:
+
+```xml
+<repositories>
+  <repository>
+    <id>jitpack.io</id>
+    <url>https://jitpack.io</url>
+  </repository>
+</repositories>
+
+<dependency>
+  <groupId>com.github.QTSurfer</groupId>
+  <artifactId>mcp-java</artifactId>
+  <version>RELEASE_TAG</version>
+</dependency>
+```
+
+Entry points: `McpTools.build(BacktestingService, String apiUrl)` returns the tool specifications; `McpServerRunner.INSTRUCTIONS` is the server-instructions text; `SdkBacktestingService` (real backend), `BacktestingServiceStub` and `ProxyConfig` are public as well. The runnable fat JAR is attached to the same build with the `all` classifier.
 
 ## License
 

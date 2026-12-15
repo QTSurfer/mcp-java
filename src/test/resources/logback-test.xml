@@ -1,0 +1,19 @@
+<configuration>
+  <!--
+    Test copy of src/main/app-config/logback.xml — keep them in sync.
+    The main one is not on the test classpath: it is bundled only into the fat JAR / native image.
+
+    MCP stdio transport: stdout is reserved for JSON-RPC.
+    All logs must go to stderr so they never corrupt the protocol stream.
+  -->
+  <appender name="STDERR" class="ch.qos.logback.core.ConsoleAppender">
+    <target>System.err</target>
+    <encoder>
+      <pattern>%d{HH:mm:ss.SSS} [%thread] %-5level %logger{36} -- %msg%n</pattern>
+    </encoder>
+  </appender>
+
+  <root level="INFO">
+    <appender-ref ref="STDERR"/>
+  </root>
+</configuration>

@@ -93,7 +93,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          JAR=$(ls target/mcp-java-*.jar | grep -v 'original-' | head -1)
+          # The runnable fat JAR is attached with the "all" classifier; the plain
+          # mcp-java-<version>.jar is the thin library jar and is not released.
+          JAR=$(ls target/mcp-java-*-all.jar)
           cp "$JAR" "qtsurfer-mcp-java-${GITHUB_REF_NAME}.jar"
           cp "$JAR" "qtsurfer-mcp-java.jar"
           gh release upload "$GITHUB_REF_NAME" \
