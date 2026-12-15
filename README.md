@@ -608,6 +608,8 @@ Besides the standalone server, `mcp-java` is a regular Maven artifact that anoth
 </dependency>
 ```
 
+Jackson: the MCP SDK's JSON mapper (Jackson 3) needs `com.fasterxml.jackson.core:jackson-annotations` **2.20 or newer**. If your build manages Jackson 2 through an older BOM, override `jackson-annotations` in your `dependencyManagement`, or `initialize` fails with `NoSuchMethodError`.
+
 Entry points: `McpTools.build(BacktestingService, String apiUrl)` returns the tool specifications; `McpServerRunner.INSTRUCTIONS` is the server-instructions text; `SdkBacktestingService` (real backend), `BacktestingServiceStub` and `ProxyConfig` are public as well. The runnable fat JAR is attached to the same build with the `all` classifier.
 
 ## License

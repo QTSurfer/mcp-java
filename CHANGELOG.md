@@ -6,13 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.29.1] — 2026-12-15
+
+### Fixed 🐛
+
+- JitPack builds the library again under `com.qtsurfer:mcp-java`: the `jitpack.yml` added in
+  0.29.0 selected a build image whose Maven is too old for the build plugins, so it is removed and
+  JitPack detects JDK 21 from the POM as before.
+
+### Changed 🔄
+
+- README: the MCP SDK's Jackson 3 mapper needs `com.fasterxml.jackson.core:jackson-annotations`
+  2.20 or newer; an embedding project whose BOM pins an older version must override it.
+
 ## [0.29.0] — 2026-12-15
 
 ### Added ✨
 
 - `mcp-java` can be consumed as a Maven library (`com.qtsurfer:mcp-java:<tag>` through
   JitPack): the main artifact is now a thin jar with a regular
-  dependency POM. `jitpack.yml` pins JDK 21 and skips tests and the native build.
+  dependency POM.
 - `McpServerRunner.INSTRUCTIONS` exposes the server-instructions text, so a project embedding
   `McpTools.build(...)` can advertise the same guidance.
 
