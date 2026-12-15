@@ -26,6 +26,20 @@ public final class McpServerRunner {
   public static final String SERVER_NAME = "qtsurfer-mcp";
   public static final String SERVER_VERSION = BuildInfo.VERSION;
 
+  /**
+   * Server instructions sent to MCP clients in the {@code initialize} response. Public so a
+   * project embedding the tools (see {@link McpTools#build(BacktestingService, String)})
+   * can advertise the same guidance.
+   */
+  public static final String INSTRUCTIONS =
+      "QTSurfer backtesting tools. "
+          + "Start with list_instruments to see available exchanges and markets, "
+          + "then call submit_backtest with your strategy code. "
+          + "Poll results with get_job_status. "
+          + "To explore a strategy's parameter space, use submit_sweep rather than a loop "
+          + "of backtests: it returns a ranked leaderboard with overfitting diagnostics, "
+          + "and get_sweep_sensitivity says which parameter actually mattered.";
+
   private static final Logger log = LoggerFactory.getLogger(McpServerRunner.class);
 
   private final McpSyncServer server;
@@ -40,14 +54,7 @@ public final class McpServerRunner {
     McpServerTransportProvider transport = new StdioServerTransportProvider(mapper, in, out);
     server = McpServer.sync(transport)
         .serverInfo(SERVER_NAME, SERVER_VERSION)
-        .instructions(
-            "QTSurfer backtesting tools. "
-                + "Start with list_instruments to see available exchanges and markets, "
-                + "then call submit_backtest with your strategy code. "
-                + "Poll results with get_job_status. "
-                + "To explore a strategy's parameter space, use submit_sweep rather than a loop "
-                + "of backtests: it returns a ranked leaderboard with overfitting diagnostics, "
-                + "and get_sweep_sensitivity says which parameter actually mattered.")
+        .instructions(INSTRUCTIONS)
         .capabilities(ServerCapabilities.builder().tools(false).build())
         .tools(McpTools.build(backtestingService, apiUrl))
         .build();
