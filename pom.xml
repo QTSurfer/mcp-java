@@ -281,6 +281,22 @@
             <id>native</id>
             <build>
                 <plugins>
+                    <!--
+                        The native image is built from target/classes plus the dependency jars,
+                        and this profile copies logback.xml into target/classes; shading the fat
+                        JAR here as well would add logback.xml twice. The fat JAR is built by a
+                        plain `mvn package`.
+                    -->
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-shade-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>default</id>
+                                <phase>none</phase>
+                            </execution>
+                        </executions>
+                    </plugin>
                     <plugin>
                         <groupId>org.apache.maven.plugins</groupId>
                         <artifactId>maven-resources-plugin</artifactId>
