@@ -1,4 +1,4 @@
-# JitPack build for com.github.QTSurfer:mcp-java:<tag>.
+# JitPack build for com.qtsurfer:mcp-java:<tag>.
 # Pin the JDK (the project targets release 21) and publish without running the test suites;
 # the native profile is opt-in (-Pnative) and is never activated here.
 jdk:

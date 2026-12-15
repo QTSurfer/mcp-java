@@ -602,7 +602,7 @@ Besides the standalone server, `mcp-java` is a regular Maven artifact that anoth
 </repositories>
 
 <dependency>
-  <groupId>com.github.QTSurfer</groupId>
+  <groupId>com.qtsurfer</groupId>
   <artifactId>mcp-java</artifactId>
   <version>RELEASE_TAG</version>
 </dependency>
