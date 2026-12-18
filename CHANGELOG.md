@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.30.0] — 2026-12-18
+
+### Added ✨
+
+- `get_exchange_listings` pages exchange listing, opening, halt, resume and removal events
+  within the account's plan delay.
+- `submit_backtest` and `submit_sweep` accept an attach offset and delay. A sweep can run its
+  parameter grid across several offsets. `get_sweep_status` and `get_sweep_sensitivity`
+  can select an individual offset.
+
 ## [0.29.1] — 2026-12-15
 
 ### Fixed 🐛

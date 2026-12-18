@@ -190,6 +190,7 @@ MCP transport: stdio (stdin/stdout JSON-RPC 2.0)
 | `get_dataset_upload` | Poll the asynchronous ingest after an upload |
 | `finalize_dataset_upload` | Retry finalization after a successful PUT whose original MCP response was lost |
 | `delete_dataset` | Delete a caller-owned dataset and its versions |
+| `get_exchange_listings` | Page listing, open, halt, resume and removal events for an exchange, subject to the plan delay |
 | `list_exchanges` | Discover CEX/DEX venues, catalogue segments and live-enabled segments |
 | `list_instruments` | List CEX instruments with per-data-type coverage windows and market info |
 | `list_pools` | Discover DEX pool addresses, token addresses, fees, liquidity and market information |
@@ -201,7 +202,7 @@ MCP transport: stdio (stdin/stdout JSON-RPC 2.0)
 | `get_equity_curve` | Equity curve of a completed run as compact JSON, downsampled to a point budget |
 | `list_jobs` | List jobs from the current session, optionally filtered by status |
 | `submit_sweep` | Run one strategy across a parameter grid on an instrument or ready dataset, optionally walk-forward validated; returns a sweep ID |
-| `get_sweep_status` | Progress and a capped, plateau-ranked leaderboard for a sweep |
+| `get_sweep_status` | Progress and a capped leaderboard for a sweep, optionally at a selected attach offset |
 | `get_sweep_run_equity_curve` | Bounded normalized equity curve for one retained sweep trial |
 | `cancel_sweep` | Stop a running sweep between parameter vectors; the SDK waits for `progress.pendingShards` to reach `0` so rows already in flight are preserved |
 | `get_sweep_sensitivity` | Which parameter mattered: marginals per axis, or one named interaction surface |
@@ -241,6 +242,15 @@ each protected operation's required scope and returns `403 insufficient_scope` w
 `resource:action` grant.
 
 ### Venue and pool discovery
+
+Use `get_exchange_listings` to follow an exchange’s listing history. For a late attach, pass `offset` and optional `attachDelay` to `submit_backtest` or `submit_sweep`. A sweep accepts `offsets` for several attach points, and the status and sensitivity tools accept an `offset` to select one.
+
+For paper-trading totals, conditional account and curve reads, or live attachment recording
+downloads and deletion, use the [Java SDK live guide](https://github.com/QTSurfer/sdk-java/blob/main/docs/live.md).
+These workflows use typed response pages, ETag caches, or signed downloads owned by the caller.
+The MCP tools provide live run, instrument, trade, and delivery reads. Owner-only run-change
+notifications use an SDK WebSocket subscription with REST refresh after reconnect; the tools
+continue to use request-response reads.
 
 Call `list_exchanges` first: `venueType` is `cex` or `dex`, `segments` lists catalogues,
 and `liveSegments` lists the segments that can feed a live run. A catalogue is not evidence

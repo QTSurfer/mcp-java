@@ -1,5 +1,8 @@
 package com.qtsurfer.mcp.tool;
 
+import com.qtsurfer.api.client.model.SweepOffsetRow;
+import com.qtsurfer.api.client.model.ExchangeListingPage;
+import com.qtsurfer.api.sdk.MarketListingsQuery;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import io.modelcontextprotocol.server.McpServerFeatures.SyncToolSpecification;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
@@ -142,6 +145,7 @@ public final class McpTools {
         finalizeDatasetUpload(service),
         deleteDataset(service),
         listExchanges(service),
+        getExchangeListings(service),
         listInstruments(service),
         listPools(service),
         downloadTickers(service),
@@ -629,6 +633,35 @@ public final class McpTools {
 
   // ---- list_exchanges -----------------------------------------------------
 
+  private static SyncToolSpecification getExchangeListings(BacktestingService service) {
+    Tool tool = Tool.builder()
+        .name("get_exchange_listings")
+        .description("Read an exchange's listings, openings, halts, resumptions, and removals. "
+            + "Events are newest first subject to the account's plan delay. Follow _links.next "
+            + "with its cursor for the next page. Historical event timestamps have limited precision.")
+        .inputSchema(schema(Map.of(
+            "exchangeId", prop("string", "Exchange identifier, for example binance"),
+            "segment", prop("string", "Optional exchange segment, for example spot"),
+            "kind", prop("string", "Optional listing event kind"),
+            "symbol", prop("string", "Optional exact instrument symbol"),
+            "sinceMs", prop("integer", "Earliest event time in epoch milliseconds"),
+            "cursor", prop("string", "Opaque continuation position"),
+            "limit", prop("integer", "Maximum listing events per page")), List.of("exchangeId")))
+        .build();
+    return new SyncToolSpecification(tool, (exchange, request) -> {
+      try {
+        Map<String, Object> args = request.arguments();
+        MarketListingsQuery query = new MarketListingsQuery(optional(args, "segment"),
+            optional(args, "kind"), optional(args, "symbol"), asLong(args.get("sinceMs")),
+            optional(args, "cursor"), asInteger(args.get("limit")));
+        ExchangeListingPage page = service.getExchangeListings(required(args, "exchangeId"), query);
+        return text(new ApiClient().getObjectMapper().writeValueAsString(page));
+      } catch (Exception e) {
+        return error("Failed to read exchange listings: " + e.getMessage());
+      }
+    });
+  }
+
   private static SyncToolSpecification listExchanges(BacktestingService service) {
     Tool tool = Tool.builder()
         .name("list_exchanges")
@@ -849,6 +882,8 @@ public final class McpTools {
                 "to",           prop("string", "Backtest end date, ISO-8601 (e.g. 2024-03-31)"),
                 "params", prop("object", "Optional scalar strategy properties for this one run; values are numbers, strings, or booleans"),
                 "storeSignals", prop("boolean", "Optional, false by default. Retain emitted signals for this run; consumes storage quota"),
+                "offset", prop("string", "Attach after this duration or at this ISO-8601 date-time"),
+                "attachDelay", prop("string", "Additional attach delay, such as 5s"),
                 "equityCurve", prop("object", "Optional {resample,differential,outMode}; outMode is array, short or url"),
                 "type", dataTypeProp()),
             List.of("strategyCode", "from", "to")))
@@ -860,6 +895,10 @@ public final class McpTools {
             BacktestRequest.Builder builder = BacktestRequest.builder()
                 .strategy(required(args, "strategyCode")).from(required(args, "from")).to(required(args, "to"));
             configureBacktestSource(builder, args);
+            String offset = optional(args, "offset");
+            if (offset != null) builder.offset(offset);
+            String attachDelay = optional(args, "attachDelay");
+            if (attachDelay != null) builder.attachDelay(attachDelay);
             builder.type(parseDataType(args));
             Map<String, Object> params = parseBacktestParams(args.get("params"));
             if (!params.isEmpty()) builder.params(params);
@@ -1140,6 +1179,10 @@ public final class McpTools {
                         + "folds must be at least 2. The answer is then one row per fold rather than "
                         + "a ranked grid."),
                 "storeSignals", prop("boolean", "Optional, false by default. Retain emitted signals for every trial; consumes storage quota"),
+                "offset", prop("string", "Attach after this duration or at this ISO-8601 date-time"),
+                "attachDelay", prop("string", "Additional attach delay, such as 5s"),
+                "offsets", Map.of("type", "array", "items", Map.of("type", "string"),
+                    "description", "Compare 2–16 attach points. Mutually exclusive with offset and walkForward"),
                 "equityCurve", prop("object", "Optional {mode,n,maxPct,resample,differential,outMode}; "
                     + "controls retained sweep-run curves.")),
             List.of("strategyCode", "from", "to", "params")))
@@ -1154,6 +1197,18 @@ public final class McpTools {
                 .to(required(args, "to"))
                 .params(parseParams(args.get("params")));
             configureSweepSource(builder, args);
+            String offset = optional(args, "offset");
+            if (offset != null) builder.offset(offset);
+            String attachDelay = optional(args, "attachDelay");
+            if (attachDelay != null) builder.attachDelay(attachDelay);
+            if (args.get("offsets") instanceof List<?> values) {
+              List<String> offsets = new ArrayList<>();
+              for (Object value : values) {
+                if (!(value instanceof String text)) throw new IllegalArgumentException("offsets must contain strings");
+                offsets.add(text);
+              }
+              builder.offsets(offsets);
+            }
             builder.type(parseDataType(args));
             String objective = optional(args, "objective");
             if (objective != null) builder.objective(parseObjective(objective));
@@ -1186,6 +1241,10 @@ public final class McpTools {
       sb.append("Runs: ").append(accepted.getTotalRuns());
       if (accepted.getShards() != null) sb.append(" across ").append(accepted.getShards()).append(" shard(s)");
       sb.append('\n');
+    }
+    if (accepted.getOffsets() != null && !accepted.getOffsets().isEmpty()) {
+      sb.append("Grid size: ").append(accepted.getGridSize()).append(" | Offsets: ")
+          .append(accepted.getOffsets()).append('\n');
     }
     if (accepted.getSeed() != null) {
       sb.append("Seed: ").append(accepted.getSeed())
@@ -1226,6 +1285,8 @@ public final class McpTools {
             + "index rather than a grid position, and no plateau score, deflated Sharpe or "
             + "overfitting probability — the out-of-sample numbers are already the honest "
             + "measurement. "
+            + "For a multi-offset sweep, robust rows rank each vector at its weakest offset. "
+            + "byOffset shows the constituent trials. Pass offset to inspect a single attach point. "
             + "An empty leaderboard is not always an empty answer: when failReason is present the "
             + "sweep finished having scored nothing, usually something the whole grid would have "
             + "hit such as a strategy that could not be loaded. That is a different outcome from a "
@@ -1233,6 +1294,7 @@ public final class McpTools {
         .inputSchema(schema(
             Map.of(
                 "sweepId", prop("string", "Sweep ID returned by submit_sweep"),
+                "offset", prop("string", "Read one attach point of a sweep submitted with offsets"),
                 "topN", prop("integer", "Leaderboard rows to return (default " + DEFAULT_TOP_N
                     + ", max " + MAX_TOP_N + ")")),
             List.of("sweepId")))
@@ -1243,7 +1305,9 @@ public final class McpTools {
           String sweepId = required(args, "sweepId");
           int topN = clamp(asInt(args.get("topN"), DEFAULT_TOP_N), 1, MAX_TOP_N);
           try {
-            return service.getSweepStatus(sweepId)
+            String offset = optional(args, "offset");
+            var resultAtOffset = offset == null ? service.getSweepStatus(sweepId) : service.getSweepStatus(sweepId, offset);
+            return resultAtOffset
                 .map(result -> text(formatSweepStatus(sweepId, result, topN)))
                 .orElseGet(() -> text(sweepNotFound(sweepId)));
           } catch (Exception e) {
@@ -1307,6 +1371,8 @@ public final class McpTools {
         .append(r.getRanking() == null ? "default" : r.getRanking().getValue());
     sb.append('\n');
 
+    if (r.getView() != null) sb.append("View: ").append(r.getView().getValue()).append('\n');
+    if (r.getOffset() != null) sb.append("Offset: ").append(r.getOffset()).append('\n');
     SweepProgress p = r.getProgress();
     if (p != null) {
       sb.append("Progress: ").append(p.getDone()).append('/').append(p.getTotal()).append(" runs");
@@ -1387,6 +1453,11 @@ public final class McpTools {
     StringBuilder sb = new StringBuilder();
     if (row.getRank() != null) sb.append('#').append(row.getRank()).append(' ');
     sb.append("runIx=").append(row.getRunIx());
+    if (row.getVectorIx() != null) sb.append("  vectorIx=").append(row.getVectorIx());
+    if (row.getOffset() != null) sb.append("  offset=").append(row.getOffset());
+    if (row.getAttachedAt() != null) sb.append("  attachedAt=").append(row.getAttachedAt());
+    if (row.getOffsetsDone() != null) sb.append("  offsetsDone=").append(row.getOffsetsDone());
+    if (row.getComplete() != null) sb.append("  complete=").append(row.getComplete());
     if (row.getPlateauScore() != null) {
       sb.append(String.format(Locale.ROOT, "  plateau=%.4f", row.getPlateauScore()));
       sb.append(" (neighbours=").append(row.getNeighbourCount());
@@ -1403,6 +1474,18 @@ public final class McpTools {
     if (Boolean.TRUE.equals(row.getAborted())) sb.append("  ABORTED");
     if (Boolean.TRUE.equals(row.getBelowTradeFloor())) sb.append("  below-trade-floor");
     if (row.getParams() != null) sb.append("  params=").append(row.getParams());
+    if (row.getByOffset() != null && !row.getByOffset().isEmpty()) {
+      sb.append("\n  byOffset:");
+      for (SweepOffsetRow trial : row.getByOffset()) {
+        sb.append("\n    ").append(trial.getOffset()).append(" runIx=").append(trial.getRunIx());
+        if (trial.getAttachedAt() != null) sb.append("  attachedAt=").append(trial.getAttachedAt());
+        appendMetric(sb, "sharpe", trial.getSharpe());
+        appendMetric(sb, "sortino", trial.getSortino());
+        appendMetric(sb, "pnl", trial.getPnl());
+        appendMetric(sb, "maxDD%", trial.getMaxDdPct());
+        if (Boolean.TRUE.equals(trial.getAborted())) sb.append("  ABORTED");
+      }
+    }
     return sb.toString();
   }
 
@@ -1472,6 +1555,7 @@ public final class McpTools {
                 "objective", prop("string",
                     "Metric to aggregate: sharpe, sortino, pnl or maxdd. Omit to use the objective "
                         + "the sweep was submitted with."),
+                "offset", prop("string", "Read sensitivity at one attach point"),
                 "paramA", prop("string",
                     "First axis of an interaction surface. Must be given together with paramB; "
                         + "omit both to get marginals."),
@@ -1496,7 +1580,10 @@ public final class McpTools {
             return error(e.getMessage());
           }
           try {
-            return service.getSweepSensitivity(sweepId, objective)
+            String offset = optional(args, "offset");
+            var resultAtOffset = offset == null ? service.getSweepSensitivity(sweepId, objective)
+                : service.getSweepSensitivity(sweepId, objective, offset);
+            return resultAtOffset
                 .map(s -> text(formatSensitivity(sweepId, s, paramA, paramB)))
                 .orElseGet(() -> text(sweepNotFound(sweepId)));
           } catch (Exception e) {
@@ -1512,6 +1599,9 @@ public final class McpTools {
     if (s.getStatus() != null) sb.append(", status ").append(s.getStatus().getValue());
     if (s.getRowsAnalysed() != null) sb.append(", ").append(s.getRowsAnalysed()).append(" rows analysed");
     sb.append(")\n");
+
+    if (s.getView() != null) sb.append("View: ").append(s.getView().getValue()).append('\n');
+    if (s.getOffset() != null) sb.append("Offset: ").append(s.getOffset()).append('\n');
 
     boolean heatmapsTruncated = Boolean.TRUE.equals(s.getHeatmapsTruncated());
     if (paramA != null) {

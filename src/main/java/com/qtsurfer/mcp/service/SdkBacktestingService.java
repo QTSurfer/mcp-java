@@ -1,5 +1,7 @@
 package com.qtsurfer.mcp.service;
 
+import com.qtsurfer.api.client.model.ExchangeListingPage;
+import com.qtsurfer.api.sdk.MarketListingsQuery;
 import com.qtsurfer.api.client.model.Collection;
 import com.qtsurfer.api.client.model.CollectionCreateRequest;
 import com.qtsurfer.api.client.model.CollectionUpdateRequest;
@@ -516,6 +518,11 @@ public class SdkBacktestingService implements BacktestingService {
   }
 
   @Override
+  public ExchangeListingPage getExchangeListings(String exchangeId, MarketListingsQuery query) {
+    return qts.getExchangeListings(exchangeId, query);
+  }
+
+  @Override
   public List<InstrumentDetail> listInstruments(String exchangeId, String segment) {
     return segment == null || segment.isBlank()
         ? qts.getInstruments(exchangeId) : qts.getInstruments(exchangeId, segment);
@@ -796,6 +803,13 @@ public class SdkBacktestingService implements BacktestingService {
   }
 
   @Override
+  public Optional<ExecuteSweepResult> getSweepStatus(String sweepId, String offset) {
+    SessionSweep sessionSweep = sweeps.get(sweepId);
+    return sessionSweep == null ? Optional.empty()
+        : Optional.of(sessionSweep.sweep().getResults(null, null, offset));
+  }
+
+  @Override
   public Optional<BoundedEquityCurve> getSweepRunEquityCurve(
       String sweepId, int runIx, Integer maxResample) {
     SessionSweep sessionSweep = sweeps.get(sweepId);
@@ -816,6 +830,13 @@ public class SdkBacktestingService implements BacktestingService {
     SessionSweep sessionSweep = sweeps.get(sweepId);
     return sessionSweep == null ? Optional.empty()
         : Optional.of(sessionSweep.sweep().getSensitivity(objective));
+  }
+
+  @Override
+  public Optional<SweepSensitivity> getSweepSensitivity(String sweepId, SweepObjective objective, String offset) {
+    SessionSweep sessionSweep = sweeps.get(sweepId);
+    return sessionSweep == null ? Optional.empty()
+        : Optional.of(sessionSweep.sweep().getSensitivity(objective, offset));
   }
 
   // ---- strategies ------------------------------------------------------------

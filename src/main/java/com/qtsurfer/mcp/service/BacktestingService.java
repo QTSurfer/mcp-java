@@ -1,5 +1,7 @@
 package com.qtsurfer.mcp.service;
 
+import com.qtsurfer.api.client.model.ExchangeListingPage;
+import com.qtsurfer.api.sdk.MarketListingsQuery;
 import com.qtsurfer.api.client.model.Collection;
 import com.qtsurfer.api.client.model.CollectionCreateRequest;
 import com.qtsurfer.api.client.model.CollectionUpdateRequest;
@@ -130,6 +132,11 @@ public interface BacktestingService {
   /** List available exchanges on the platform. */
   List<Exchange> listExchanges();
 
+  /** Read exchange listing events across one page. */
+  default ExchangeListingPage getExchangeListings(String exchangeId, MarketListingsQuery query) {
+    throw new UnsupportedOperationException("Exchange listings are unavailable");
+  }
+
   /**
    * List instruments available on the given exchange, including data availability.
    *
@@ -243,6 +250,11 @@ public interface BacktestingService {
    */
   Optional<ExecuteSweepResult> getSweepStatus(String sweepId);
 
+  /** Read the leaderboard at a selected attach offset. */
+  default Optional<ExecuteSweepResult> getSweepStatus(String sweepId, String offset) {
+    return getSweepStatus(sweepId);
+  }
+
   /**
    * Read one retained sweep-run curve through the SDK's normalized, bounded façade.
    *
@@ -277,6 +289,11 @@ public interface BacktestingService {
    * @return empty when the sweep is unknown to this session
    */
   Optional<SweepSensitivity> getSweepSensitivity(String sweepId, SweepObjective objective);
+
+  /** Read sensitivity at a selected attach offset. */
+  default Optional<SweepSensitivity> getSweepSensitivity(String sweepId, SweepObjective objective, String offset) {
+    return getSweepSensitivity(sweepId, objective);
+  }
 
   // ---- strategies ------------------------------------------------------------
 

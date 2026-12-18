@@ -63,8 +63,8 @@ class McpToolsTest {
   // ---- tool registration --------------------------------------------------
 
   @Test
-  void registersExactlyFiftyFiveTools() {
-    assertThat(tools).hasSize(55);
+  void registersExactlyFiftySixTools() {
+    assertThat(tools).hasSize(56);
   }
 
   @Test
@@ -73,7 +73,7 @@ class McpToolsTest {
     assertThat(names).containsExactlyInAnyOrder(
         "version", "compile_strategy", "upload_dataset", "import_dataset", "list_datasets", "create_collection", "list_collections",
         "get_collection", "update_collection", "delete_collection", "move_dataset", "get_dataset", "get_dataset_upload", "get_dataset_import",
-        "finalize_dataset_upload", "delete_dataset", "list_exchanges", "list_instruments", "list_pools", "download_tickers",
+        "finalize_dataset_upload", "delete_dataset", "list_exchanges", "get_exchange_listings", "list_instruments", "list_pools", "download_tickers",
         "download_klines", "submit_backtest",
         "get_job_status", "cancel_backtest", "get_equity_curve", "list_jobs",
         "submit_sweep", "get_sweep_status", "get_sweep_run_equity_curve", "cancel_sweep", "get_sweep_sensitivity",
