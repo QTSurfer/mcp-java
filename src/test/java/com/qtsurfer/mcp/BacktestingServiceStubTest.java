@@ -1,12 +1,18 @@
 package com.qtsurfer.mcp;
 
+import com.qtsurfer.api.client.model.CollectionCreateRequest;
+import com.qtsurfer.api.client.model.SweepGroupVector;
 import com.qtsurfer.api.sdk.ParamAxis;
+import com.qtsurfer.api.sdk.SweepGroupRank;
+import com.qtsurfer.api.sdk.SweepGroupRequest;
 import com.qtsurfer.api.sdk.SweepObjective;
 import com.qtsurfer.api.sdk.SweepRequest;
 import com.qtsurfer.mcp.model.JobStatus;
 import com.qtsurfer.mcp.service.BacktestingServiceStub;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -228,5 +234,79 @@ class BacktestingServiceStubTest {
   void sweepReadsAreEmptyForAnUnknownSweep() {
     assertThat(stub.getSweepStatus("sw-unknown")).isEmpty();
     assertThat(stub.getSweepSensitivity("sw-unknown", null)).isEmpty();
+  }
+
+  // ---- sweep groups -------------------------------------------------------
+
+  private static SweepGroupRequest groupRequest(String... datasetIds) {
+    return SweepGroupRequest.builder()
+        .strategy("// code").datasetIds(List.of(datasetIds))
+        .param("rsiPeriod", ParamAxis.range(1, 40, 1))
+        .build();
+  }
+
+  @Test
+  void submitSweepGroupFreezesTheDatasetsAndMultipliesTheGrid() {
+    var accepted = stub.submitSweepGroup(groupRequest("ds_b", "ds_a", "ds_c"));
+    assertThat(accepted.getGroupId()).startsWith("sg-");
+    assertThat(accepted.getQueued()).isTrue();
+    assertThat(accepted.getDatasets()).extracting(dataset -> dataset.getDatasetId())
+        .containsExactly("ds_a", "ds_b", "ds_c");
+    assertThat(accepted.getGridSize()).isEqualTo(40);
+    assertThat(accepted.getTotalRuns()).isEqualTo(120);
+    assertThat(accepted.getSeed()).isEqualTo(42L);
+  }
+
+  @Test
+  void submitSweepGroupRefusesAnUnknownCollectionAndAGroupOfFewerThanTwoDatasets() {
+    assertThatThrownBy(() -> stub.submitSweepGroup(SweepGroupRequest.builder().strategy("// code")
+        .collectionId("dc-unknown").param("rsiPeriod", ParamAxis.range(1, 4, 1)).build()))
+        .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("dc-unknown");
+
+    String collectionId = stub.createCollection(new CollectionCreateRequest().name("Solo")).getCollectionId();
+    assertThatThrownBy(() -> stub.submitSweepGroup(SweepGroupRequest.builder().strategy("// code")
+        .collectionId(collectionId).param("rsiPeriod", ParamAxis.range(1, 4, 1)).build()))
+        .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("at least two datasets");
+  }
+
+  @Test
+  void sweepGroupLeaderboardIsCappedAndCarriesTheAbsentFigures() {
+    String groupId = stub.submitSweepGroup(groupRequest("ds_a", "ds_b")).getGroupId();
+    var result = stub.getSweepGroupStatus(groupId).orElseThrow();
+
+    assertThat(result.getStatus().getValue()).isEqualTo("COMPLETED");
+    assertThat(result.getRank().getValue()).isEqualTo("winRate");
+    assertThat(result.getLeaderboard()).hasSize(25);
+    assertThat(result.getLeaderboardSize()).isEqualTo(40);
+    assertThat(result.getTruncated()).isTrue();
+    assertThat(result.getProgress().getRunsDone()).isEqualTo(80L);
+
+    SweepGroupVector neverLost = result.getLeaderboard().get(0);
+    assertThat(neverLost.getEntries()).isEqualTo(2);
+    assertThat(neverLost.getWinRate()).isEqualTo(1.0);
+    assertThat(neverLost.getProfitRatio()).as("no entry lost").isNull();
+
+    SweepGroupVector noEntries = result.getLeaderboard().get(24);
+    assertThat(noEntries.getEntries()).isZero();
+    assertThat(noEntries.getWinRate()).isNull();
+    assertThat(noEntries.getProfitRatio()).isNull();
+    assertThat(noEntries.getByDataset()).allSatisfy(cell -> assertThat(cell.getEntered()).isFalse());
+  }
+
+  @Test
+  void sweepGroupCanBeReadInAnotherOrderAndCancelledOnce() {
+    String groupId = stub.submitSweepGroup(groupRequest("ds_a", "ds_b")).getGroupId();
+
+    assertThat(stub.getSweepGroupStatus(groupId, SweepGroupRank.TOTAL).orElseThrow().getRank().getValue())
+        .isEqualTo("total");
+    assertThat(stub.cancelSweepGroup(groupId)).isTrue();
+    assertThat(stub.cancelSweepGroup(groupId)).isFalse();
+    assertThat(stub.getSweepGroupStatus(groupId).orElseThrow().getStatus().getValue()).isEqualTo("CANCELLED");
+  }
+
+  @Test
+  void sweepGroupReadsAreEmptyForAnUnknownGroup() {
+    assertThat(stub.getSweepGroupStatus("sg-unknown")).isEmpty();
+    assertThat(stub.cancelSweepGroup("sg-unknown")).isFalse();
   }
 }

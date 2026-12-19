@@ -1,6 +1,17 @@
 package com.qtsurfer.mcp.tool;
 
+import com.qtsurfer.api.client.model.CollectionCreateRequest;
+import com.qtsurfer.api.client.model.ExecuteSweepGroupAccepted;
+import com.qtsurfer.api.client.model.ExecuteSweepGroupResult;
+import com.qtsurfer.api.client.model.ExecuteSweepGroupResultFailedInner;
+import com.qtsurfer.api.client.model.ExecuteSweepGroupResultProgress;
 import com.qtsurfer.api.client.model.StartLiveRequest;
+import com.qtsurfer.api.client.model.SweepGroupDataset;
+import com.qtsurfer.api.client.model.SweepGroupVector;
+import com.qtsurfer.api.sdk.SweepGroupRank;
+import com.qtsurfer.api.sdk.SweepGroupRequest;
+import com.qtsurfer.api.sdk.SweepObjective;
+import com.qtsurfer.api.sdk.SweepSampler;
 import io.modelcontextprotocol.server.McpServerFeatures.SyncToolSpecification;
 import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
@@ -21,6 +32,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -63,8 +75,8 @@ class McpToolsTest {
   // ---- tool registration --------------------------------------------------
 
   @Test
-  void registersExactlyFiftySixTools() {
-    assertThat(tools).hasSize(56);
+  void registersExactlyFiftyNineTools() {
+    assertThat(tools).hasSize(59);
   }
 
   @Test
@@ -77,6 +89,7 @@ class McpToolsTest {
         "download_klines", "submit_backtest",
         "get_job_status", "cancel_backtest", "get_equity_curve", "list_jobs",
         "submit_sweep", "get_sweep_status", "get_sweep_run_equity_curve", "cancel_sweep", "get_sweep_sensitivity",
+        "submit_sweep_group", "get_sweep_group_status", "cancel_sweep_group",
         "list_strategies", "validate_strategy", "get_strategy", "delete_strategy", "get_strategy_code",
         "get_account", "get_account_usage", "start_live", "attach_live_source", "detach_live_source", "get_live", "get_live_run", "get_live_run_deliveries", "get_live_run_instruments", "get_live_run_trades", "stop_live", "rotate_live_stream", "revoke_live_stream", "list_live",
         "list_public_live", "update_live", "update_live_params", "send_live_command", "get_live_signals");
@@ -368,6 +381,19 @@ class McpToolsTest {
         .contains("get_strategy", "compile_strategy or list_strategies");
     assertThat(tool("get_sweep_status").tool().description())
         .contains("submitted in this session", "no lookup for a sweep id from anywhere else");
+    assertThat(tool("submit_sweep_group").tool().description())
+        .contains("collectionId", "excludeDatasetIds", "datasetIds with at least two",
+            "frozen when the group is accepted", "There is no exchangeId, instrument, from or to",
+            "get_sweep_group_status", "cancel_sweep_group", "get_sweep_status cannot read");
+    assertThat(tool("get_sweep_group_status").tool().description())
+        .contains("submitted in this session", "no lookup for a group id from anywhere else",
+            "RUNNING means", "COMPLETED, PARTIAL and CANCELLED are final", "entered",
+            "winRate is absent, not zero", "profitRatio is absent", "no entry lost");
+    assertThat(tool("cancel_sweep_group").tool().description())
+        .contains("submitted in this session", "CANCELLED at once", "get_sweep_group_status");
+    for (String name : List.of("submit_backtest", "submit_sweep")) {
+      assertThat(tool(name).tool().description()).as(name).contains("attachContext", "onAttach");
+    }
   }
 
   @Test
@@ -594,6 +620,7 @@ class McpToolsTest {
   private static final class RecordingStub extends BacktestingServiceStub {
     com.qtsurfer.api.sdk.BacktestRequest backtest;
     com.qtsurfer.api.sdk.SweepRequest sweep;
+    SweepGroupRequest sweepGroup;
     String statusExchange;
     DataSourceType statusType;
 
@@ -607,6 +634,12 @@ class McpToolsTest {
     public com.qtsurfer.api.client.model.ExecuteSweepAccepted submitSweep(com.qtsurfer.api.sdk.SweepRequest request) {
       sweep = request;
       return super.submitSweep(request);
+    }
+
+    @Override
+    public ExecuteSweepGroupAccepted submitSweepGroup(SweepGroupRequest request) {
+      sweepGroup = request;
+      return super.submitSweepGroup(request);
     }
 
     @Override
@@ -662,6 +695,81 @@ class McpToolsTest {
     callText(server, "submit_sweep", Map.of("strategyCode", STRATEGY, "datasetId", "ds_1",
         "from", "2026-08-01", "to", "2026-08-02", "params", grid, "type", "kline"));
     assertThat(stub.sweep.type()).isEqualTo(DataSourceType.KLINE);
+  }
+
+  // ---- notice data for a run ----------------------------------------------------------
+
+  @Test
+  void submitBacktestHandsItsAttachContextToTheStrategy() {
+    RecordingStub stub = new RecordingStub();
+    var server = McpTools.build(stub, "https://api.qtsurfer.net/v1");
+    Map<String, Object> args = Map.of("strategyCode", STRATEGY, "exchangeId", "binance",
+        "instrument", "BTC/USDT", "from", "2026-08-01", "to", "2026-08-02");
+
+    callText(server, "submit_backtest", args);
+    assertThat(stub.backtest.attachContext()).as("none given, none sent").isEmpty();
+
+    Map<String, Object> withContext = new LinkedHashMap<>(args);
+    withContext.put("attachContext", Map.of("risk.score", "72", "risk.band", "medium"));
+    callText(server, "submit_backtest", withContext);
+    assertThat(stub.backtest.attachContext())
+        .isEqualTo(Map.of("risk.score", "72", "risk.band", "medium"));
+  }
+
+  @Test
+  void submitSweepGivesTheWholeSweepOneAttachContext() {
+    RecordingStub stub = new RecordingStub();
+    var server = McpTools.build(stub, "https://api.qtsurfer.net/v1");
+    Map<String, Object> args = Map.of("strategyCode", STRATEGY, "datasetId", "ds_1",
+        "from", "2026-08-01", "to", "2026-08-02",
+        "params", Map.of("multiplier", Map.of("values", List.of(2, 3))));
+
+    callText(server, "submit_sweep", args);
+    assertThat(stub.sweep.attachContext()).as("none given, none sent").isEmpty();
+
+    Map<String, Object> withContext = new LinkedHashMap<>(args);
+    withContext.put("attachContext", Map.of("risk.score", "72"));
+    callText(server, "submit_sweep", withContext);
+    assertThat(stub.sweep.attachContext()).isEqualTo(Map.of("risk.score", "72"));
+  }
+
+  @Test
+  void attachContextIsFlatTextToTextAndNothingIsSubmittedOtherwise() {
+    RecordingStub stub = new RecordingStub();
+    var server = McpTools.build(stub, "https://api.qtsurfer.net/v1");
+    Map<String, Object> backtest = new LinkedHashMap<>(Map.of("strategyCode", STRATEGY,
+        "exchangeId", "binance", "instrument", "BTC/USDT", "from", "2026-08-01", "to", "2026-08-02"));
+    Map<String, Object> sweep = new LinkedHashMap<>(Map.of("strategyCode", STRATEGY, "datasetId", "ds_1",
+        "from", "2026-08-01", "to", "2026-08-02",
+        "params", Map.of("multiplier", Map.of("values", List.of(2, 3)))));
+    Map<String, Object> nullValue = new HashMap<>();
+    nullValue.put("risk.score", null);
+
+    for (Object bad : List.<Object>of(Map.of("risk.score", 72), nullValue)) {
+      backtest.put("attachContext", bad);
+      sweep.put("attachContext", bad);
+      assertThat(callText(server, "submit_backtest", backtest))
+          .contains("attachContext values must be strings", "send a number as text");
+      assertThat(callText(server, "submit_sweep", sweep))
+          .contains("attachContext values must be strings", "send a number as text");
+    }
+    backtest.put("attachContext", "72");
+    assertThat(callText(server, "submit_backtest", backtest)).contains("attachContext must be an object");
+    assertThat(stub.backtest).as("nothing was submitted").isNull();
+    assertThat(stub.sweep).as("nothing was submitted").isNull();
+  }
+
+  @Test
+  void attachContextIsAnOptionalObjectOnTheBacktestAndSweepTools() {
+    for (String name : List.of("submit_backtest", "submit_sweep")) {
+      var schema = tool(name).tool().inputSchema();
+      assertThat(schema.properties()).as(name).containsKey("attachContext");
+      assertThat(schema.required()).as(name).doesNotContain("attachContext");
+      Map<?, ?> property = (Map<?, ?>) schema.properties().get("attachContext");
+      assertThat(property.get("type")).as(name).isEqualTo("object");
+      assertThat((String) property.get("description")).as(name)
+          .contains("onAttach", "text to text", "32 entries", "send a number as text", "Not valid on a sweep group");
+    }
   }
 
   @Test
@@ -1182,5 +1290,332 @@ class McpToolsTest {
     assertThat(text).contains("No interaction surface")
         .contains("not among them")
         .contains("Axes swept: emaPeriod, rsiPeriod");
+  }
+
+  // ---- sweep groups -------------------------------------------------------
+
+  private static final Map<String, Object> GROUP_GRID =
+      Map.of("rsiPeriod", Map.of("values", List.of(7, 14, 21)));
+
+  /** A collection of {@code count} datasets, created on the stub under test. */
+  private String collectionOf(int count) {
+    String collectionId = service.createCollection(new CollectionCreateRequest().name("Majors")).getCollectionId();
+    for (int i = 0; i < count; i++) {
+      String datasetId = service.importDataset("Majors " + i, "BTC/USDT", "2026-11-01T00:00:00Z",
+          "2026-11-02T00:00:00Z", "ethereum", null, null,
+          "0x0000000000000000000000000000000000000001").datasetId();
+      service.moveDataset(datasetId, collectionId);
+    }
+    return collectionId;
+  }
+
+  private String submitGroup(Map<String, Object> selection, Object grid) {
+    Map<String, Object> args = new LinkedHashMap<>(selection);
+    args.put("strategyCode", "// code");
+    args.put("params", grid);
+    String text = textOf(call("submit_sweep_group", args));
+    assertThat(text).as(text).contains("Group ID: sg-");
+    int at = text.indexOf("sg-");
+    return text.substring(at, at + 11);
+  }
+
+  @Test
+  void submitSweepGroupOverACollectionReportsTheFrozenDatasetsAndTheSeed() {
+    String collectionId = collectionOf(3);
+    String text = textOf(call("submit_sweep_group", Map.of(
+        "strategyCode", "// code", "collectionId", collectionId, "params", GROUP_GRID)));
+
+    assertThat(text).contains("Sweep group submitted. Group ID: sg-", "Datasets: 3",
+        "frozen at submit", "Grid size: 3 | Runs: 9 across 3 datasets",
+        "Seed: 42 (resubmit this seed to repeat the group)", "get_sweep_group_status");
+    for (var dataset : service.listDatasets(false, collectionId)) {
+      assertThat(text).contains(dataset.datasetId(), dataset.name());
+    }
+  }
+
+  @Test
+  void submitSweepGroupLeavesOutTheExcludedDatasetsOfACollection() {
+    String collectionId = collectionOf(3);
+    String excluded = service.listDatasets(false, collectionId).get(0).datasetId();
+
+    String text = textOf(call("submit_sweep_group", Map.of("strategyCode", "// code",
+        "collectionId", collectionId, "excludeDatasetIds", List.of(excluded), "params", GROUP_GRID)));
+
+    assertThat(text).contains("Datasets: 2").doesNotContain(excluded);
+  }
+
+  @Test
+  void submitSweepGroupTakesAListOfAtLeastTwoDatasets() {
+    String text = textOf(call("submit_sweep_group", Map.of("strategyCode", "// code",
+        "datasetIds", List.of("ds_b", "ds_a"), "params", GROUP_GRID, "seed", 4_000_000_000L)));
+
+    assertThat(text).contains("Datasets: 2", "Seed: 4000000000");
+    assertThat(text.indexOf("ds_a")).as("frozen in ascending order of id").isLessThan(text.indexOf("ds_b"));
+  }
+
+  @Test
+  void submitSweepGroupNeedsExactlyOneWayOfNamingTheDatasets() {
+    Map<String, Object> grid = Map.of("strategyCode", "// code", "params", GROUP_GRID);
+    Map<String, Object> both = new LinkedHashMap<>(grid);
+    both.put("collectionId", "dc_1");
+    both.put("datasetIds", List.of("ds_a", "ds_b"));
+    assertThat(textOf(call("submit_sweep_group", both))).contains("exactly one of collectionId or datasetIds");
+
+    assertThat(textOf(call("submit_sweep_group", grid))).contains("exactly one of collectionId or datasetIds");
+
+    Map<String, Object> single = new LinkedHashMap<>(grid);
+    single.put("datasetIds", List.of("ds_a"));
+    assertThat(textOf(call("submit_sweep_group", single))).contains("at least 2 datasets", "submit_sweep");
+
+    Map<String, Object> excludeWithoutCollection = new LinkedHashMap<>(grid);
+    excludeWithoutCollection.put("datasetIds", List.of("ds_a", "ds_b"));
+    excludeWithoutCollection.put("excludeDatasetIds", List.of("ds_a"));
+    assertThat(textOf(call("submit_sweep_group", excludeWithoutCollection)))
+        .contains("excludeDatasetIds only applies together with collectionId");
+
+    Map<String, Object> notAnArray = new LinkedHashMap<>(grid);
+    notAnArray.put("datasetIds", "ds_a,ds_b");
+    assertThat(textOf(call("submit_sweep_group", notAnArray))).contains("datasetIds must be an array of strings");
+  }
+
+  @Test
+  void submitSweepGroupRefusesWhatAGroupDoesNotTakeInsteadOfDroppingIt() {
+    RecordingStub stub = new RecordingStub();
+    var server = McpTools.build(stub, "https://api.qtsurfer.net/v1");
+    Map<String, Object> refused = new LinkedHashMap<>();
+    refused.put("exchangeId", "binance");
+    refused.put("instrument", "BTC/USDT");
+    refused.put("datasetId", "ds_1");
+    refused.put("datasetVersionId", "v1");
+    refused.put("from", "2026-01-01");
+    refused.put("to", "2026-02-01");
+    refused.put("offsets", List.of("1h", "2h"));
+    refused.put("walkForward", Map.of("folds", 3));
+    refused.put("storeSignals", true);
+    refused.put("attachContext", Map.of("risk.score", "72"));
+
+    refused.forEach((name, value) -> {
+      Map<String, Object> args = new LinkedHashMap<>(Map.of("strategyCode", STRATEGY,
+          "datasetIds", List.of("ds_a", "ds_b"), "params", GROUP_GRID));
+      args.put(name, value);
+      assertThat(callText(server, "submit_sweep_group", args)).as(name).containsAnyOf(
+          name + " does not apply to a sweep group", name + " is not available on a sweep group");
+    });
+    assertThat(stub.sweepGroup).as("nothing was submitted").isNull();
+  }
+
+  @Test
+  void submitSweepGroupHandsTheGridAndTheOptionsToTheService() {
+    RecordingStub stub = new RecordingStub();
+    var server = McpTools.build(stub, "https://api.qtsurfer.net/v1");
+
+    callText(server, "submit_sweep_group", Map.of("strategyCode", STRATEGY,
+        "datasetIds", List.of("ds_a", "ds_b"), "params", GROUP_GRID, "type", "kline",
+        "objective", "sortino", "sampler", "lhs", "samples", 4, "offset", "1h", "attachDelay", "5s"));
+
+    SweepGroupRequest sent = stub.sweepGroup;
+    assertThat(sent.datasetIds()).containsExactly("ds_a", "ds_b");
+    assertThat(sent.collectionId()).isNull();
+    assertThat(sent.type()).isEqualTo(DataSourceType.KLINE);
+    assertThat(sent.objective()).isEqualTo(SweepObjective.SORTINO);
+    assertThat(sent.sampler()).isEqualTo(SweepSampler.LHS);
+    assertThat(sent.samples()).isEqualTo(4);
+    assertThat(sent.offset()).isEqualTo("1h");
+    assertThat(sent.attachDelay()).isEqualTo("5s");
+    assertThat(sent.seed()).as("no seed given, the platform picks one").isNull();
+    assertThat(sent.params()).containsOnlyKeys("rsiPeriod");
+
+    callText(server, "submit_sweep_group", Map.of("strategyCode", STRATEGY,
+        "datasetIds", List.of("ds_a", "ds_b"), "params", GROUP_GRID));
+    assertThat(stub.sweepGroup.type()).as("a ticker group unless it says kline").isEqualTo(DataSourceType.TICKER);
+  }
+
+  @Test
+  void submitSweepGroupRejectsAGridOrAnObjectiveItCannotRun() {
+    Map<String, Object> datasets = Map.of("strategyCode", "// code", "datasetIds", List.of("ds_a", "ds_b"));
+    assertThat(textOf(call("submit_sweep_group", datasets))).contains("params");
+
+    Map<String, Object> unknownObjective = new LinkedHashMap<>(datasets);
+    unknownObjective.put("params", GROUP_GRID);
+    unknownObjective.put("objective", "kelly");
+    assertThat(textOf(call("submit_sweep_group", unknownObjective))).contains("sharpe, sortino, pnl, maxdd");
+  }
+
+  @Test
+  void sweepGroupToolsDeclareTheirInputs() {
+    var submit = tool("submit_sweep_group").tool().inputSchema();
+    assertThat(submit.properties()).containsKeys("strategyCode", "collectionId", "excludeDatasetIds",
+        "datasetIds", "type", "params", "objective", "sampler", "samples", "seed", "offset",
+        "attachDelay", "equityCurve")
+        .doesNotContainKeys("exchangeId", "instrument", "from", "to", "datasetId", "offsets",
+            "walkForward", "storeSignals", "attachContext");
+    assertThat(submit.required()).containsExactlyInAnyOrder("strategyCode", "params");
+
+    var status = tool("get_sweep_group_status").tool().inputSchema();
+    assertThat(status.properties()).containsOnlyKeys("groupId", "rank", "topN");
+    assertThat(status.required()).containsExactly("groupId");
+
+    var cancel = tool("cancel_sweep_group").tool().inputSchema();
+    assertThat(cancel.properties()).containsOnlyKeys("groupId");
+    assertThat(cancel.required()).containsExactly("groupId");
+  }
+
+  @Test
+  void getSweepGroupStatusShowsTheFirstRowsAndSaysWhatAbsentFiguresMean() {
+    String groupId = submitGroup(Map.of("collectionId", collectionOf(3)), WIDE_GRID);
+    String text = textOf(call("get_sweep_group_status", Map.of("groupId", groupId, "topN", 50)));
+
+    assertThat(text).contains("Sweep group " + groupId + ": COMPLETED", "Leaderboard order: winRate",
+        "Progress: 3/3 datasets ended, 120/120 runs", "Datasets (3):",
+        "showing 25 of 25 rows carried", "40 row(s) available", "truncated");
+    // The first vector gained everywhere: no loss to divide by, so no profitRatio, and it ranks best.
+    assertThat(text).contains("#1 gridIx=0  entries=3/3  wins=3  winRate=100.0%  "
+        + "profitRatio=absent (no entry lost: ranks as the best)  totalPnlPct=9.6000");
+    // The next one lost on the first dataset only.
+    assertThat(text).contains("#2 gridIx=1  entries=3/3  wins=2  winRate=66.7%  profitRatio=1.9500");
+    // The last one entered no dataset: nothing to rate, and its cells say they do not count.
+    assertThat(text).contains("#25 gridIx=24  entries=0/3  wins=0  winRate=absent (no entries)  "
+        + "profitRatio=absent (no entries)");
+    assertThat(text).contains("entered=false  trades=0", "(does not count)");
+    assertThat(text).doesNotContain("winRate=0.0%");
+  }
+
+  @Test
+  void getSweepGroupStatusCapsTheLeaderboardAndPrintsCellsOnlyForTheRowsItShows() {
+    String groupId = submitGroup(Map.of("collectionId", collectionOf(3)), WIDE_GRID);
+    String text = textOf(call("get_sweep_group_status", Map.of("groupId", groupId)));
+
+    assertThat(text)
+        .contains("showing 10 of 25 rows carried")
+        .contains("40 row(s) available")
+        .contains("15 carried row(s) not shown");
+    assertThat(text.lines().filter(l -> l.startsWith("#")).count()).isEqualTo(10);
+    assertThat(text.lines().filter(l -> l.contains("entered=")).count())
+        .as("three datasets for each of the ten rows shown").isEqualTo(30);
+
+    String three = textOf(call("get_sweep_group_status", Map.of("groupId", groupId, "topN", 3)));
+    assertThat(three.lines().filter(l -> l.startsWith("#")).count()).isEqualTo(3);
+    String clamped = textOf(call("get_sweep_group_status", Map.of("groupId", groupId, "topN", 500)));
+    assertThat(clamped.lines().filter(l -> l.startsWith("#")).count()).isEqualTo(25);
+  }
+
+  @Test
+  void getSweepGroupStatusReadsTheSameGroupInAnotherOrder() {
+    String groupId = submitGroup(Map.of("datasetIds", List.of("ds_a", "ds_b")), GROUP_GRID);
+
+    assertThat(textOf(call("get_sweep_group_status", Map.of("groupId", groupId, "rank", "total"))))
+        .contains("Leaderboard order: total");
+    assertThat(textOf(call("get_sweep_group_status", Map.of("groupId", groupId, "rank", "profitRatio"))))
+        .contains("Leaderboard order: profitRatio");
+    assertThat(textOf(call("get_sweep_group_status", Map.of("groupId", groupId, "rank", "PROFITRATIO"))))
+        .as("the order is not case-sensitive").contains("Leaderboard order: profitRatio");
+
+    var unknown = call("get_sweep_group_status", Map.of("groupId", groupId, "rank", "sharpe"));
+    assertThat(unknown.isError()).isEqualTo(Boolean.TRUE);
+    assertThat(textOf(unknown)).contains("Unknown rank 'sharpe'", "winRate, profitRatio, total");
+  }
+
+  @Test
+  void getSweepGroupStatusSpellsOutAPartialGroupAndItsFailedDatasets() {
+    ExecuteSweepGroupResult partial = new ExecuteSweepGroupResult()
+        .groupId("sg-partial")
+        .status(ExecuteSweepGroupResult.StatusEnum.PARTIAL)
+        .rank(ExecuteSweepGroupResult.RankEnum.WIN_RATE)
+        .datasets(List.of(
+            new SweepGroupDataset().datasetId("ds_a").name("A").status(SweepGroupDataset.StatusEnum.COMPLETED),
+            new SweepGroupDataset().datasetId("ds_b").name("B")
+                .status(SweepGroupDataset.StatusEnum.PARTIAL).failReason("shard failed")))
+        .progress(new ExecuteSweepGroupResultProgress().datasetsDone(2).datasets(2).runsDone(5L).runs(6L))
+        .failed(List.of(new ExecuteSweepGroupResultFailedInner().datasetId("ds_b").reason("shard failed")))
+        .leaderboardSize(1).truncated(false)
+        .leaderboard(List.of(new SweepGroupVector().rank(1).gridIx(0).datasets(2).entries(1).wins(1)
+            .winRate(1.0).totalPnlPct(2.5).aborted(false)));
+    BacktestingServiceStub stub = new BacktestingServiceStub() {
+      @Override
+      public Optional<ExecuteSweepGroupResult> getSweepGroupStatus(String groupId, SweepGroupRank rank) {
+        return Optional.of(partial);
+      }
+    };
+
+    String text = callText(McpTools.build(stub, "https://api.qtsurfer.net/v1"),
+        "get_sweep_group_status", Map.of("groupId", "sg-partial"));
+
+    assertThat(text).contains("Sweep group sg-partial: PARTIAL", "Partial: every dataset's sweep has ended",
+        "one dataset fewer", "Failed datasets (1):", "- ds_b: shard failed", "ds_b  B", "PARTIAL — shard failed",
+        "entries=1/2", "winRate=100.0%", "profitRatio=absent (no entry lost: ranks as the best)");
+  }
+
+  @Test
+  void getSweepGroupStatusSaysThatARunningGroupsLeaderboardIsPartial() {
+    ExecuteSweepGroupResult running = new ExecuteSweepGroupResult()
+        .groupId("sg-running")
+        .status(ExecuteSweepGroupResult.StatusEnum.RUNNING)
+        .progress(new ExecuteSweepGroupResultProgress().datasetsDone(0).datasets(2).runsDone(1L).runs(6L))
+        .leaderboardSize(0).truncated(false).leaderboard(List.of());
+    BacktestingServiceStub stub = new BacktestingServiceStub() {
+      @Override
+      public Optional<ExecuteSweepGroupResult> getSweepGroupStatus(String groupId, SweepGroupRank rank) {
+        return Optional.of(running);
+      }
+    };
+
+    String text = callText(McpTools.build(stub, "https://api.qtsurfer.net/v1"),
+        "get_sweep_group_status", Map.of("groupId", "sg-running"));
+
+    assertThat(text).contains("Sweep group sg-running: RUNNING", "Progress: 0/2 datasets ended, 1/6 runs",
+        "Still running", "its order can change", "No rows yet.");
+  }
+
+  @Test
+  void getSweepGroupStatusExplainsThatGroupsAreSessionScoped() {
+    String text = textOf(call("get_sweep_group_status", Map.of("groupId", "sg-unknown")));
+    assertThat(text).contains("was not submitted in this session")
+        .contains("cannot be polled or cancelled here");
+  }
+
+  @Test
+  void getSweepGroupStatusReportsWhyAReadFailed() {
+    BacktestingServiceStub stub = new BacktestingServiceStub() {
+      @Override
+      public Optional<ExecuteSweepGroupResult> getSweepGroupStatus(String groupId, SweepGroupRank rank) {
+        throw new RuntimeException("the platform did not answer");
+      }
+    };
+    String text = callText(McpTools.build(stub, "https://api.qtsurfer.net/v1"), "get_sweep_group_status",
+        Map.of("groupId", "sg-1"));
+    assertThat(text).contains("Failed to read sweep group sg-1", "the platform did not answer")
+        .doesNotContain("was not submitted in this session");
+  }
+
+  @Test
+  void cancelSweepGroupStopsARunningGroupOnceAndThenReportsNothingToStop() {
+    String groupId = submitGroup(Map.of("datasetIds", List.of("ds_a", "ds_b")), GROUP_GRID);
+
+    assertThat(textOf(call("cancel_sweep_group", Map.of("groupId", groupId))))
+        .contains("Cancellation requested for sweep group " + groupId, "CANCELLED at once");
+    assertThat(textOf(call("cancel_sweep_group", Map.of("groupId", groupId))))
+        .contains("was not running");
+    assertThat(textOf(call("get_sweep_group_status", Map.of("groupId", groupId))))
+        .contains("Sweep group " + groupId + ": CANCELLED", "Cancelled: the datasets whose sweep had already finished");
+  }
+
+  @Test
+  void cancelSweepGroupReportsAnUnknownGroup() {
+    assertThat(textOf(call("cancel_sweep_group", Map.of("groupId", "sg-unknown"))))
+        .contains("was not submitted in this session");
+  }
+
+  @Test
+  void aServiceWithoutSweepGroupsAnswersWithAnErrorNotACrash() {
+    var bare = McpTools.build(new BacktestingServiceStub() {
+      @Override
+      public ExecuteSweepGroupAccepted submitSweepGroup(SweepGroupRequest request) {
+        throw new UnsupportedOperationException("Sweep groups are unavailable");
+      }
+    }, "https://api.qtsurfer.net/v1");
+
+    assertThat(callText(bare, "submit_sweep_group", Map.of("strategyCode", "// code",
+        "datasetIds", List.of("ds_a", "ds_b"), "params", GROUP_GRID)))
+        .contains("Backend error: Sweep groups are unavailable");
   }
 }

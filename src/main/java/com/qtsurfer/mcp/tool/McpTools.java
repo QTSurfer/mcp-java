@@ -50,8 +50,15 @@ import com.qtsurfer.api.client.model.StartLiveRequest;
 import com.qtsurfer.api.client.model.UpdateLiveRequest;
 import com.qtsurfer.api.client.model.LiveRunSummary;
 import com.qtsurfer.api.client.model.ExecuteSweepAccepted;
+import com.qtsurfer.api.client.model.ExecuteSweepGroupAccepted;
+import com.qtsurfer.api.client.model.ExecuteSweepGroupResult;
+import com.qtsurfer.api.client.model.ExecuteSweepGroupResultFailedInner;
+import com.qtsurfer.api.client.model.ExecuteSweepGroupResultProgress;
 import com.qtsurfer.api.client.model.ExecuteSweepResult;
 import com.qtsurfer.api.client.model.InstrumentDetail;
+import com.qtsurfer.api.client.model.SweepGroupCell;
+import com.qtsurfer.api.client.model.SweepGroupDataset;
+import com.qtsurfer.api.client.model.SweepGroupVector;
 import com.qtsurfer.api.client.model.SweepHeatmap;
 import com.qtsurfer.api.client.model.SweepHeatmapCell;
 import com.qtsurfer.api.client.model.SweepMarginal;
@@ -68,6 +75,8 @@ import com.qtsurfer.api.sdk.ParamAxis;
 import com.qtsurfer.api.sdk.BacktestRequest;
 import com.qtsurfer.api.sdk.BoundedEquityCurve;
 import com.qtsurfer.api.sdk.EquityCurvePoint;
+import com.qtsurfer.api.sdk.SweepGroupRank;
+import com.qtsurfer.api.sdk.SweepGroupRequest;
 import com.qtsurfer.api.sdk.SweepObjective;
 import com.qtsurfer.api.sdk.SweepRequest;
 import com.qtsurfer.api.sdk.SweepSampler;
@@ -125,6 +134,12 @@ public final class McpTools {
   private static final int DEFAULT_TOP_N = 10;
   /** Hard upper bound on leaderboard rows returned by {@code get_sweep_status}. */
   private static final int MAX_TOP_N = 50;
+  /** Arguments of a single-dataset run that a sweep group has no use for: its data is its datasets. */
+  private static final List<String> GROUP_DATA_FIELDS =
+      List.of("exchangeId", "instrument", "datasetId", "datasetVersionId", "from", "to");
+  /** Arguments of a single-dataset sweep that the platform does not take on a sweep group. */
+  private static final List<String> GROUP_UNSUPPORTED_FIELDS =
+      List.of("offsets", "walkForward", "storeSignals", "attachContext");
 
   public static List<SyncToolSpecification> build(BacktestingService service, String apiUrl) {
     return List.of(
@@ -160,6 +175,9 @@ public final class McpTools {
         getSweepRunEquityCurve(service),
         cancelSweep(service),
         getSweepSensitivity(service),
+        submitSweepGroup(service),
+        getSweepGroupStatus(service),
+        cancelSweepGroup(service),
         listStrategies(service),
         validateStrategy(service),
         getStrategy(service),
@@ -865,9 +883,10 @@ public final class McpTools {
             + "Set storeSignals only for selected runs that need emitted signals: it is disabled by default "
             + "and retained signals consume the account's storage quota. "
             + "To try the same strategy at many parameter settings, use submit_sweep instead of "
-            + "calling this in a loop. If execution returns HTTP 409 because the compiled strategy is "
-            + "incompatible with the current engine, register the same source again and resubmit with "
-            + "the new compilation; do not retry the stale compiled strategy.")
+            + "calling this in a loop. Set attachContext to give a strategy that reads notice data in "
+            + "onAttach the data a notice would deliver live. If execution returns HTTP 409 because the "
+            + "compiled strategy is incompatible with the current engine, register the same source again "
+            + "and resubmit with the new compilation; do not retry the stale compiled strategy.")
         .inputSchema(schema(
             mapOf(
                 "strategyCode", prop("string",
@@ -884,6 +903,7 @@ public final class McpTools {
                 "storeSignals", prop("boolean", "Optional, false by default. Retain emitted signals for this run; consumes storage quota"),
                 "offset", prop("string", "Attach after this duration or at this ISO-8601 date-time"),
                 "attachDelay", prop("string", "Additional attach delay, such as 5s"),
+                "attachContext", attachContextProp("the run"),
                 "equityCurve", prop("object", "Optional {resample,differential,outMode}; outMode is array, short or url"),
                 "type", dataTypeProp()),
             List.of("strategyCode", "from", "to")))
@@ -900,6 +920,8 @@ public final class McpTools {
             String attachDelay = optional(args, "attachDelay");
             if (attachDelay != null) builder.attachDelay(attachDelay);
             builder.type(parseDataType(args));
+            Map<String, String> attachContext = parseAttachContext(args.get("attachContext"));
+            if (attachContext != null) builder.attachContext(attachContext);
             Map<String, Object> params = parseBacktestParams(args.get("params"));
             if (!params.isEmpty()) builder.params(params);
             if (args.containsKey("storeSignals")) builder.storeSignals(optionalBoolean(args, "storeSignals", false));
@@ -1133,6 +1155,10 @@ public final class McpTools {
             + "ask which parameter mattered with get_sweep_sensitivity. Those three only answer for "
             + "sweeps submitted in this session. Set storeSignals only for selected sweeps that need "
             + "emitted signals: it is disabled by default and retained signals consume storage quota. "
+            + "Set attachContext to give a strategy that reads notice data in onAttach the data a "
+            + "notice would deliver live; the whole sweep reads one set of entries. "
+            + "To run the same grid over several of your own datasets and rank each vector across all "
+            + "of them, use submit_sweep_group. "
             + "If execution returns HTTP 409 because the compiled strategy is incompatible with the "
             + "current engine, register the same source again and resubmit with the new compilation.")
         .inputSchema(schema(
@@ -1149,16 +1175,7 @@ public final class McpTools {
                 "from", prop("string", "Sweep window start, ISO-8601 (e.g. 2024-01-01)"),
                 "to", prop("string", "Sweep window end, ISO-8601 (e.g. 2024-03-31)"),
                 "type", dataTypeProp(),
-                "params", Map.of(
-                    "type", "object",
-                    "description", "The grid: one axis per strategy property to vary, at least one. "
-                        + "An axis is either a numeric range {\"from\":7,\"to\":28,\"step\":1} or an "
-                        + "explicit list {\"values\":[10,20,50]}; values may be numbers or booleans, "
-                        + "and the axis of a flag is [true,false] rather than a range. Example: "
-                        + "{\"rsiPeriod\":{\"from\":7,\"to\":28,\"step\":1},"
-                        + "\"useTrendFilter\":{\"values\":[true,false]}}. "
-                        + "A full grid is the cross product of every axis, so adding an axis "
-                        + "multiplies the cost — use sampler to draw a subset instead."),
+                "params", gridProp(),
                 "objective", prop("string",
                     "Metric to optimize and rank by: sharpe (default), sortino, pnl or maxdd. It is "
                         + "also what get_sweep_sensitivity aggregates unless told otherwise."),
@@ -1183,6 +1200,7 @@ public final class McpTools {
                 "attachDelay", prop("string", "Additional attach delay, such as 5s"),
                 "offsets", Map.of("type", "array", "items", Map.of("type", "string"),
                     "description", "Compare 2–16 attach points. Mutually exclusive with offset and walkForward"),
+                "attachContext", attachContextProp("the sweep"),
                 "equityCurve", prop("object", "Optional {mode,n,maxPct,resample,differential,outMode}; "
                     + "controls retained sweep-run curves.")),
             List.of("strategyCode", "from", "to", "params")))
@@ -1209,6 +1227,8 @@ public final class McpTools {
               }
               builder.offsets(offsets);
             }
+            Map<String, String> attachContext = parseAttachContext(args.get("attachContext"));
+            if (attachContext != null) builder.attachContext(attachContext);
             builder.type(parseDataType(args));
             String objective = optional(args, "objective");
             if (objective != null) builder.objective(parseObjective(objective));
@@ -1675,6 +1695,401 @@ public final class McpTools {
     if (mean != null) sb.append(String.format(Locale.ROOT, "  mean %.4f", mean));
     if (worst != null) sb.append(String.format(Locale.ROOT, "  worst %.4f", worst));
     if (count != null) sb.append("  (n=").append(count).append(')');
+  }
+
+  // ---- submit_sweep_group -------------------------------------------------
+
+  private static SyncToolSpecification submitSweepGroup(BacktestingService service) {
+    Tool tool = Tool.builder()
+        .name("submit_sweep_group")
+        .description("Run one strategy over a grid of parameter settings on several of your own "
+            + "datasets at once, and rank each parameter vector by how it did across all of them "
+            + "rather than on one. Each dataset gets an ordinary sweep with the same grid, the same "
+            + "seed and the same objective, over the whole span of its current version. Use this to "
+            + "ask whether a setting holds up beyond the dataset it was tuned on, which a sweep of "
+            + "one dataset cannot answer. "
+            + "Name the datasets in exactly one of two ways: collectionId, optionally with "
+            + "excludeDatasetIds to leave some of its datasets out, or datasetIds with at least "
+            + "two datasets. The selection is frozen when the group is accepted: a dataset added to "
+            + "the collection later is not in a group already submitted, and the answer lists the "
+            + "datasets it froze. "
+            + "There is no exchangeId, instrument, from or to: the data is your datasets. A group "
+            + "does not take offsets, walkForward, storeSignals or attachContext either; for those, "
+            + "use submit_sweep on one dataset. Set type=kline when the strategy reads candles: "
+            + "every dataset must then hold candles, while a ticker group accepts either. "
+            + "This call blocks until the platform accepts the group: it compiles the strategy and "
+            + "submits, and the platform then prepares each dataset itself. A rejection names every "
+            + "dataset that is refused and why, and nothing is created when any is refused. A "
+            + "submit without a seed is given a new one, so it is a new group each time; send the "
+            + "seed the answer reports to repeat a group, and an identical resubmission is reported "
+            + "back with queued=false and starts nothing new. "
+            + "Returns the group id: poll it with get_sweep_group_status and stop it with "
+            + "cancel_sweep_group. Both only answer for groups submitted in this session, and "
+            + "get_sweep_status cannot read the per-dataset sweeps of a group. A group counts as one "
+            + "of your running executions until it ends or you cancel it. "
+            + "If execution returns HTTP 409 because the compiled strategy is incompatible with the "
+            + "current engine, register the same source again and resubmit with the new compilation.")
+        .inputSchema(schema(
+            mapOf(
+                "strategyCode", prop("string",
+                    "Complete Java source of the strategy class. Compiled once and reused by every "
+                        + "trial of every dataset; the swept names must be settable properties on it."),
+                "collectionId", prop("string",
+                    "Run the datasets of this collection that have not been deleted. Mutually "
+                        + "exclusive with datasetIds. A collection that does not exist or is not "
+                        + "yours is refused."),
+                "excludeDatasetIds", Map.of("type", "array", "items", Map.of("type", "string"),
+                    "description", "Datasets of the collection to leave out. Only with collectionId. "
+                        + "An id that is not in the collection is refused rather than ignored, so a "
+                        + "typo is not taken for an exclusion."),
+                "datasetIds", Map.of("type", "array", "items", Map.of("type", "string"),
+                    "description", "The datasets to run, at least two. Mutually exclusive with "
+                        + "collectionId."),
+                "type", dataTypeProp(),
+                "params", gridProp(),
+                "objective", prop("string",
+                    "Metric each dataset's own sweep optimizes and ranks by: sharpe (default), "
+                        + "sortino, pnl or maxdd. It does not order the group's leaderboard; the "
+                        + "rank of get_sweep_group_status does."),
+                "sampler", prop("string",
+                    "How the grid becomes the vectors actually run: grid (full cross product, the "
+                        + "default), random, or lhs (Latin hypercube — better coverage than random "
+                        + "for the same budget). random and lhs need samples."),
+                "samples", prop("integer",
+                    "How many vectors to draw for sampler=random or sampler=lhs. Ignored by grid."),
+                "seed", prop("integer",
+                    "Reproducibility seed shared by every dataset. Omit to let the platform pick one; "
+                        + "it is reported back, and resubmitting it repeats the group."),
+                "offset", prop("string",
+                    "Attach every trial of every dataset late: a duration from the first data point "
+                        + "of each dataset, or an ISO-8601 date-time, the same instant for all. An "
+                        + "attach outside the data of any dataset is refused."),
+                "attachDelay", prop("string", "Additional attach delay, such as 5s"),
+                "equityCurve", prop("object", "Optional {mode,n,maxPct,resample,differential,outMode}; "
+                    + "controls which trials retain curves in the sweep of each dataset.")),
+            List.of("strategyCode", "params")))
+        .build();
+    return new SyncToolSpecification(tool,
+        (exchange, request) -> {
+          try {
+            Map<String, Object> args = request.arguments();
+            SweepGroupRequest.Builder builder = SweepGroupRequest.builder()
+                .strategy(required(args, "strategyCode"));
+            rejectGroupFields(args);
+            builder.params(parseParams(args.get("params")));
+            configureGroupDatasets(builder, args);
+            String offset = optional(args, "offset");
+            if (offset != null) builder.offset(offset);
+            String attachDelay = optional(args, "attachDelay");
+            if (attachDelay != null) builder.attachDelay(attachDelay);
+            builder.type(parseDataType(args));
+            String objective = optional(args, "objective");
+            if (objective != null) builder.objective(parseObjective(objective));
+            String sampler = optional(args, "sampler");
+            if (sampler != null) builder.sampler(parseSampler(sampler));
+            Integer samples = asInteger(args.get("samples"));
+            if (samples != null) builder.samples(samples);
+            Long seed = asLong(args.get("seed"));
+            if (seed != null) builder.seed(seed);
+            EquityCurveRequest equityCurve = parseSweepCurve(args.get("equityCurve"));
+            if (equityCurve != null) builder.equityCurve(equityCurve);
+
+            ExecuteSweepGroupAccepted accepted = service.submitSweepGroup(builder.build());
+            return text(formatGroupAccepted(accepted));
+          } catch (IllegalArgumentException | NullPointerException e) {
+            return error(e.getMessage());
+          } catch (Exception e) {
+            return error("Backend error: " + e.getMessage());
+          }
+        });
+  }
+
+  /** Refuse, by name, an argument the group would otherwise silently drop. */
+  private static void rejectGroupFields(Map<String, Object> args) {
+    for (String name : GROUP_DATA_FIELDS) {
+      if (args.get(name) != null) {
+        throw new IllegalArgumentException(name + " does not apply to a sweep group: its data is the "
+            + "datasets named by collectionId or datasetIds, each over the whole span of its current version");
+      }
+    }
+    for (String name : GROUP_UNSUPPORTED_FIELDS) {
+      if (args.get(name) != null) {
+        throw new IllegalArgumentException(name + " is not available on a sweep group; use submit_sweep "
+            + "on one dataset for it");
+      }
+    }
+  }
+
+  private static void configureGroupDatasets(SweepGroupRequest.Builder builder, Map<String, Object> args) {
+    String collectionId = optional(args, "collectionId");
+    List<String> datasetIds = stringList(args.get("datasetIds"), "datasetIds");
+    List<String> excluded = stringList(args.get("excludeDatasetIds"), "excludeDatasetIds");
+    boolean listed = datasetIds != null && !datasetIds.isEmpty();
+    if ((collectionId != null) == listed) {
+      throw new IllegalArgumentException("Provide exactly one of collectionId or datasetIds");
+    }
+    if (collectionId != null) {
+      builder.collectionId(collectionId);
+      if (excluded != null) builder.excludeDatasetIds(excluded);
+      return;
+    }
+    if (excluded != null && !excluded.isEmpty()) {
+      throw new IllegalArgumentException("excludeDatasetIds only applies together with collectionId");
+    }
+    if (datasetIds.size() < 2) {
+      throw new IllegalArgumentException(
+          "datasetIds must name at least 2 datasets; use submit_sweep to run one dataset");
+    }
+    builder.datasetIds(datasetIds);
+  }
+
+  private static String formatGroupAccepted(ExecuteSweepGroupAccepted accepted) {
+    List<SweepGroupDataset> frozen = accepted.getDatasets() == null ? List.of() : accepted.getDatasets();
+    StringBuilder sb = new StringBuilder("Sweep group submitted. Group ID: ")
+        .append(accepted.getGroupId()).append('\n');
+    sb.append("Datasets: ").append(frozen.size())
+        .append(" (frozen at submit; a dataset added to a collection later is not in this group)\n");
+    for (SweepGroupDataset dataset : frozen) {
+      sb.append("- ").append(describeGroupDataset(dataset)).append('\n');
+    }
+    if (accepted.getGridSize() != null || accepted.getTotalRuns() != null) {
+      sb.append("Grid size: ").append(accepted.getGridSize()).append(" | Runs: ")
+          .append(accepted.getTotalRuns()).append(" across ").append(frozen.size())
+          .append(" datasets\n");
+    }
+    if (accepted.getSeed() != null) {
+      sb.append("Seed: ").append(accepted.getSeed())
+          .append(" (resubmit this seed to repeat the group)\n");
+    }
+    if (accepted.getOffset() != null) {
+      sb.append("Offset: ").append(accepted.getOffset());
+      if (accepted.getAttachDelay() != null) sb.append(" | Attach delay: ").append(accepted.getAttachDelay());
+      sb.append('\n');
+    }
+    if (Boolean.FALSE.equals(accepted.getQueued())) {
+      sb.append("Queued: no — an identical group already existed, so nothing new was started. "
+          + "The id above reads that group.\n");
+    }
+    sb.append("Poll with get_sweep_group_status using groupId=\"").append(accepted.getGroupId()).append("\".");
+    return sb.toString();
+  }
+
+  private static String describeGroupDataset(SweepGroupDataset dataset) {
+    StringBuilder sb = new StringBuilder(String.valueOf(dataset.getDatasetId()));
+    if (dataset.getName() != null) sb.append("  ").append(dataset.getName());
+    if (dataset.getInstrument() != null) sb.append(" (").append(dataset.getInstrument()).append(')');
+    if (dataset.getVersionId() != null) sb.append("  version=").append(dataset.getVersionId());
+    if (dataset.getFrom() != null && dataset.getTo() != null) {
+      sb.append("  ").append(dataset.getFrom()).append(" → ").append(dataset.getTo());
+    }
+    return sb.toString();
+  }
+
+  // ---- get_sweep_group_status ---------------------------------------------
+
+  private static SyncToolSpecification getSweepGroupStatus(BacktestingService service) {
+    Tool tool = Tool.builder()
+        .name("get_sweep_group_status")
+        .description("Progress and leaderboard of a sweep group submitted in this session. "
+            + "There is no lookup for a group id from anywhere else. "
+            + "RUNNING means the sweep of at least one dataset has not ended: the leaderboard then "
+            + "counts only the datasets whose sweep has, so it is partial and its order can change "
+            + "as the rest arrive; keep polling. COMPLETED, PARTIAL and CANCELLED are final. "
+            + "PARTIAL means every dataset's sweep has ended and at least one did not complete: "
+            + "failed names each of them with its reason, and the leaderboard still counts what they "
+            + "produced, so a vector a dataset did not reach has one dataset fewer. CANCELLED is "
+            + "reported at once, with the leaderboard of the datasets that had already finished. "
+            + "Each row is one parameter vector scored across the datasets. entries counts the "
+            + "datasets where it entered: it closed at least one trade and its run did not abort. "
+            + "wins counts the entries that gained, winRate is wins over entries (the share of "
+            + "datasets where it gained, not the share of trades that won), profitRatio is the gains "
+            + "over the losses across the entries, and totalPnlPct sums pnlPct over the entries, "
+            + "not compounded. winRate is absent, not zero, when the vector has no entries; "
+            + "profitRatio is absent when it has none and also when no entry lost, which ranks as "
+            + "the best, so entries tells the two apart. Every byDataset cell carries entered: "
+            + "with entered false its pnlPct and pnl are not a gain or a loss of the vector, because "
+            + "it did not trade on that dataset or its run aborted. pnl is in the currency of each "
+            + "dataset's instrument and cannot be added across datasets; pnlPct can. "
+            + "rank re-reads the same group in another order without running anything again: "
+            + "winRate (the default), profitRatio or total. The group is ranked by its own figures, "
+            + "never by the sweep objective. "
+            + "Only the top " + DEFAULT_TOP_N + " rows come back by default (raise topN, max "
+            + MAX_TOP_N + "); the response always states how many rows it is showing, how many the "
+            + "platform sent, and how many it says exist, so rows are never dropped silently.")
+        .inputSchema(schema(
+            Map.of(
+                "groupId", prop("string", "Group ID returned by submit_sweep_group"),
+                "rank", prop("string",
+                    "Order of the leaderboard: winRate (default), profitRatio or total"),
+                "topN", prop("integer", "Leaderboard rows to return (default " + DEFAULT_TOP_N
+                    + ", max " + MAX_TOP_N + ")")),
+            List.of("groupId")))
+        .build();
+    return new SyncToolSpecification(tool,
+        (exchange, request) -> {
+          Map<String, Object> args = request.arguments();
+          String groupId = required(args, "groupId");
+          int topN = clamp(asInt(args.get("topN"), DEFAULT_TOP_N), 1, MAX_TOP_N);
+          try {
+            SweepGroupRank rank = parseGroupRank(optional(args, "rank"));
+            return service.getSweepGroupStatus(groupId, rank)
+                .map(result -> text(formatSweepGroupStatus(groupId, result, topN)))
+                .orElseGet(() -> text(sweepGroupNotFound(groupId)));
+          } catch (IllegalArgumentException e) {
+            return error(e.getMessage());
+          } catch (Exception e) {
+            return error("Failed to read sweep group " + groupId + ": " + e.getMessage());
+          }
+        });
+  }
+
+  private static String sweepGroupNotFound(String groupId) {
+    return "Sweep group " + groupId + " was not submitted in this session. Sweep groups are only "
+        + "readable through the handle their submission returned, so a group id from another "
+        + "session or another client cannot be polled or cancelled here.";
+  }
+
+  private static SweepGroupRank parseGroupRank(String raw) {
+    if (raw == null) return null;
+    for (SweepGroupRank rank : SweepGroupRank.values()) {
+      if (rank.wire().equalsIgnoreCase(raw.trim())) return rank;
+    }
+    throw new IllegalArgumentException("Unknown rank '" + raw + "'. Valid: winRate, profitRatio, total");
+  }
+
+  private static String formatSweepGroupStatus(String groupId, ExecuteSweepGroupResult r, int topN) {
+    StringBuilder sb = new StringBuilder();
+    ExecuteSweepGroupResult.StatusEnum status = r.getStatus();
+    sb.append("Sweep group ").append(groupId).append(": ")
+        .append(status == null ? "unknown" : status.getValue()).append('\n');
+    sb.append("Leaderboard order: ")
+        .append(r.getRank() == null ? "default" : r.getRank().getValue()).append('\n');
+    ExecuteSweepGroupResultProgress p = r.getProgress();
+    if (p != null) {
+      sb.append("Progress: ").append(p.getDatasetsDone()).append('/').append(p.getDatasets())
+          .append(" datasets ended, ").append(p.getRunsDone()).append('/').append(p.getRuns())
+          .append(" runs\n");
+    }
+    if (status == ExecuteSweepGroupResult.StatusEnum.RUNNING) {
+      sb.append("Still running: the leaderboard counts only the datasets whose sweep has ended, so it "
+          + "is partial and its order can change.\n");
+    } else if (status == ExecuteSweepGroupResult.StatusEnum.PARTIAL) {
+      sb.append("Partial: every dataset's sweep has ended and at least one did not complete. The "
+          + "leaderboard still counts what they produced, so a vector a dataset did not reach has "
+          + "one dataset fewer.\n");
+    } else if (status == ExecuteSweepGroupResult.StatusEnum.CANCELLED) {
+      sb.append("Cancelled: the datasets whose sweep had already finished stay in the leaderboard; "
+          + "the ones cut short add nothing to it.\n");
+    }
+
+    List<SweepGroupDataset> datasets = r.getDatasets() == null ? List.of() : r.getDatasets();
+    if (!datasets.isEmpty()) {
+      sb.append("Datasets (").append(datasets.size()).append("):");
+      for (SweepGroupDataset dataset : datasets) {
+        sb.append("\n- ").append(describeGroupDataset(dataset));
+        if (dataset.getStatus() != null) sb.append("  ").append(dataset.getStatus().getValue());
+        if (dataset.getFailReason() != null && !dataset.getFailReason().isBlank()) {
+          sb.append(" — ").append(dataset.getFailReason());
+        }
+      }
+      sb.append('\n');
+    }
+    List<ExecuteSweepGroupResultFailedInner> failed = r.getFailed() == null ? List.of() : r.getFailed();
+    if (!failed.isEmpty()) {
+      sb.append("Failed datasets (").append(failed.size()).append("):");
+      for (ExecuteSweepGroupResultFailedInner entry : failed) {
+        sb.append("\n- ").append(entry.getDatasetId()).append(": ").append(entry.getReason());
+      }
+      sb.append('\n');
+    }
+
+    List<SweepGroupVector> board = r.getLeaderboard() == null ? List.of() : r.getLeaderboard();
+    sb.append('\n').append(leaderboardHeader(board.size(), r.getLeaderboardSize(),
+        Boolean.TRUE.equals(r.getTruncated()), topN));
+    if (board.isEmpty()) {
+      sb.append(failed.isEmpty() ? "\nNo rows yet."
+          : "\nNo rows: the datasets that ended produced nothing to rank — see the failed datasets above.");
+      return sb.toString();
+    }
+    sb.append("\nPer row: entries/datasets counts the datasets where the vector entered; winRate is "
+        + "the share of those entries that gained (datasets, not trades); profitRatio is gains over "
+        + "losses across the entries; totalPnlPct sums pnlPct over the entries.");
+    for (SweepGroupVector vector : board.subList(0, Math.min(topN, board.size()))) {
+      sb.append('\n').append(formatGroupRow(vector));
+    }
+    return sb.toString();
+  }
+
+  private static String formatGroupRow(SweepGroupVector vector) {
+    boolean noEntries = Integer.valueOf(0).equals(vector.getEntries());
+    StringBuilder sb = new StringBuilder();
+    if (vector.getRank() != null) sb.append('#').append(vector.getRank()).append(' ');
+    sb.append("gridIx=").append(vector.getGridIx());
+    sb.append("  entries=").append(vector.getEntries()).append('/').append(vector.getDatasets());
+    sb.append("  wins=").append(vector.getWins());
+    if (vector.getWinRate() != null) {
+      sb.append(String.format(Locale.ROOT, "  winRate=%.1f%%", vector.getWinRate() * 100));
+    } else {
+      sb.append("  winRate=absent (no entries)");
+    }
+    if (vector.getProfitRatio() != null) {
+      sb.append(String.format(Locale.ROOT, "  profitRatio=%.4f", vector.getProfitRatio()));
+    } else {
+      sb.append(noEntries ? "  profitRatio=absent (no entries)"
+          : "  profitRatio=absent (no entry lost: ranks as the best)");
+    }
+    appendMetric(sb, "totalPnlPct", vector.getTotalPnlPct());
+    if (Boolean.TRUE.equals(vector.getAborted())) sb.append("  ABORTED on at least one dataset");
+    if (vector.getParams() != null) sb.append("  params=").append(vector.getParams());
+    if (vector.getByDataset() != null && !vector.getByDataset().isEmpty()) {
+      sb.append("\n  byDataset:");
+      for (SweepGroupCell cell : vector.getByDataset()) {
+        sb.append("\n    ").append(cell.getDatasetId()).append("  entered=").append(cell.getEntered());
+        if (cell.getTrades() != null) sb.append("  trades=").append(cell.getTrades());
+        appendMetric(sb, "pnlPct", cell.getPnlPct());
+        appendMetric(sb, "pnl", cell.getPnl());
+        if (Boolean.TRUE.equals(cell.getAborted())) sb.append("  ABORTED");
+        if (Boolean.FALSE.equals(cell.getEntered())) sb.append("  (does not count)");
+      }
+    }
+    return sb.toString();
+  }
+
+  // ---- cancel_sweep_group -------------------------------------------------
+
+  private static SyncToolSpecification cancelSweepGroup(BacktestingService service) {
+    Tool tool = Tool.builder()
+        .name("cancel_sweep_group")
+        .description("Ask the platform to stop a sweep group submitted in this session, together with "
+            + "the sweep of every dataset in it. The platform reports the group as CANCELLED at once, "
+            + "with no wait for runs to drain: the datasets whose sweep had already finished stay in "
+            + "the leaderboard, so get_sweep_group_status keeps working and answers from them. Runs "
+            + "already in flight run on until they end but add nothing to it. A cancel that arrives "
+            + "after the last dataset has finished changes nothing and the group simply completes. "
+            + "Returns whether the call stopped a group that was still running. Only groups "
+            + "submitted in this session can be cancelled.")
+        .inputSchema(schema(
+            Map.of("groupId", prop("string", "Group ID returned by submit_sweep_group")),
+            List.of("groupId")))
+        .build();
+    return new SyncToolSpecification(tool,
+        (exchange, request) -> {
+          String groupId = required(request.arguments(), "groupId");
+          try {
+            if (service.cancelSweepGroup(groupId)) {
+              return text("Cancellation requested for sweep group " + groupId
+                  + ". The platform reports the group as CANCELLED at once; poll "
+                  + "get_sweep_group_status for the leaderboard of the datasets that had already "
+                  + "finished. Runs already in flight add nothing to it.");
+            }
+            return service.getSweepGroupStatus(groupId).isPresent()
+                ? text("Sweep group " + groupId + " was not running, so nothing was cancelled. "
+                    + "It had already finished or been cancelled.")
+                : text(sweepGroupNotFound(groupId));
+          } catch (Exception e) {
+            return error("Failed to cancel sweep group " + groupId + ": " + e.getMessage());
+          }
+        });
   }
 
   // ---- list_strategies ------------------------------------------------------
@@ -2600,6 +3015,67 @@ public final class McpTools {
       throw new IllegalArgumentException(
           "Unknown sampler '" + raw + "'. Valid: grid, random, lhs");
     }
+  }
+
+  /** The schema entry for a sweep grid, shared by the tools that take one. */
+  private static Map<String, Object> gridProp() {
+    return Map.of(
+        "type", "object",
+        "description", "The grid: one axis per strategy property to vary, at least one. "
+            + "An axis is either a numeric range {\"from\":7,\"to\":28,\"step\":1} or an "
+            + "explicit list {\"values\":[10,20,50]}; values may be numbers or booleans, "
+            + "and the axis of a flag is [true,false] rather than a range. Example: "
+            + "{\"rsiPeriod\":{\"from\":7,\"to\":28,\"step\":1},"
+            + "\"useTrendFilter\":{\"values\":[true,false]}}. "
+            + "A full grid is the cross product of every axis, so adding an axis "
+            + "multiplies the cost — use sampler to draw a subset instead.");
+  }
+
+  /**
+   * The schema entry for the notice data a run gives its strategy.
+   *
+   * @param scope what the one map belongs to, worded for the description: the run, or the sweep
+   */
+  private static Map<String, Object> attachContextProp(String scope) {
+    return prop("object",
+        "Optional flat object of text to text: the data a notice would deliver if the strategy "
+            + "attached live. The strategy reads it in onAttach through getData, hasData, "
+            + "getDataCount and getDataKey. At most 32 entries; keys are lower case such as "
+            + "risk.score, up to 64 characters; values are 1 to 256 characters, so send a number "
+            + "as text, for example \"72\". The platform refuses an entry outside these limits. "
+            + "It is part of " + scope + ": the same request with other entries is another one. "
+            + "Not valid on a sweep group.");
+  }
+
+  /** The notice data of a run, or {@code null} when none was given. */
+  private static Map<String, String> parseAttachContext(Object raw) {
+    Map<String, Object> values = objectMap(raw, "attachContext");
+    if (values == null) return null;
+    Map<String, String> context = new LinkedHashMap<>();
+    values.forEach((key, value) -> {
+      if (!(value instanceof String text)) {
+        throw new IllegalArgumentException(
+            "attachContext values must be strings; send a number as text, for example \"72\"");
+      }
+      context.put(key, text);
+    });
+    return context;
+  }
+
+  /** An optional array of non-blank strings; {@code null} when the argument is absent. */
+  private static List<String> stringList(Object raw, String argument) {
+    if (raw == null) return null;
+    if (!(raw instanceof List<?> values)) {
+      throw new IllegalArgumentException(argument + " must be an array of strings");
+    }
+    List<String> items = new ArrayList<>(values.size());
+    for (Object value : values) {
+      if (!(value instanceof String text) || text.isBlank()) {
+        throw new IllegalArgumentException(argument + " must contain only non-blank strings");
+      }
+      items.add(text);
+    }
+    return items;
   }
 
   private static WalkForwardSpec parseWalkForward(Object raw) {

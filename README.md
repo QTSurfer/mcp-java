@@ -195,17 +195,20 @@ MCP transport: stdio (stdin/stdout JSON-RPC 2.0)
 | `list_instruments` | List CEX instruments with per-data-type coverage windows and market info |
 | `list_pools` | Discover DEX pool addresses, token addresses, fees, liquidity and market information |
 | `download_tickers` / `download_klines` | Stream one recent UTC-hour segment into a guarded local file; return path, byte count and timestamp/provisional metadata |
-| `submit_backtest` | Compile a Java strategy and submit a backtesting run against an instrument or ready dataset; returns a job ID |
+| `submit_backtest` | Compile a Java strategy and submit a backtesting run against an instrument or ready dataset, optionally with `attachContext` notice data; returns a job ID |
 | `compile_strategy` | Register source and report declared properties plus required plan capabilities, such as `indicators.pro` |
 | `storeSignals` | Optional on selected `submit_backtest` or `submit_sweep` calls; disabled by default because retained signals consume storage quota |
 | `get_job_status` | Status and full execution metrics for a job — this session's, or any job on the platform given its `exchangeId`; failed states may include `retryable` |
 | `get_equity_curve` | Equity curve of a completed run as compact JSON, downsampled to a point budget |
 | `list_jobs` | List jobs from the current session, optionally filtered by status |
-| `submit_sweep` | Run one strategy across a parameter grid on an instrument or ready dataset, optionally walk-forward validated; returns a sweep ID |
+| `submit_sweep` | Run one strategy across a parameter grid on an instrument or ready dataset, optionally walk-forward validated or with `attachContext` notice data; returns a sweep ID |
 | `get_sweep_status` | Progress and a capped leaderboard for a sweep, optionally at a selected attach offset |
 | `get_sweep_run_equity_curve` | Bounded normalized equity curve for one retained sweep trial |
 | `cancel_sweep` | Stop a running sweep between parameter vectors; the SDK waits for `progress.pendingShards` to reach `0` so rows already in flight are preserved |
 | `get_sweep_sensitivity` | Which parameter mattered: marginals per axis, or one named interaction surface |
+| `submit_sweep_group` | Run one strategy across a parameter grid on several of your own datasets, named as a collection (less some of its datasets) or as a list of at least two, and rank each vector across all of them; returns a group ID |
+| `get_sweep_group_status` | Progress, failed datasets and a capped leaderboard for a group, in `winRate`, `profitRatio` or `total` order; every `byDataset` cell says whether the vector entered that dataset |
+| `cancel_sweep_group` | Stop a running group and the sweep of every dataset in it; the datasets that had already finished stay in the leaderboard |
 | `list_strategies` | List every strategy registered under this account; optionally include deleted entries |
 | `delete_strategy` | Release a registered strategy |
 | `get_strategy_code` | Fetch the exact source last registered for a strategy id |
@@ -491,6 +494,45 @@ the dataset first, which takes as long as it takes on a long window. The read/ca
 sweeps submitted in the current session. If the sweep was requested with retained curves,
 `get_sweep_run_equity_curve` reads one `runIx` with a 1,000-point default (10,000 absolute MCP
 maximum); it asks the platform for compact differential data but returns normalized absolute points.
+
+### Sweeps over several datasets
+
+A sweep of one dataset says how a setting did on that dataset. `submit_sweep_group` asks whether it
+holds up beyond it: each of your own datasets gets an ordinary sweep with the same grid, the same
+seed and the same objective, over the whole span of its current version, and every parameter vector
+is scored across all of them. Name the datasets with `collectionId` (optionally with
+`excludeDatasetIds`) or with `datasetIds`, at least two; the selection is frozen when the platform
+accepts the group. A group has no `exchangeId`, `instrument`, `from` or `to`, and takes no
+`offsets`, `walkForward`, `storeSignals` or `attachContext`: submit a sweep of one dataset for those.
+
+`get_sweep_group_status` reads the group while it runs and after:
+
+- `RUNNING` keeps going, and its leaderboard counts only the datasets whose sweep has ended.
+  `COMPLETED`, `PARTIAL` and `CANCELLED` are final. `PARTIAL` means every dataset's sweep has ended
+  and at least one did not complete: `failed` names each with its reason, and the leaderboard still
+  counts what they produced.
+- A row's `entries` counts the datasets where the vector entered: it closed at least one trade and
+  its run did not abort. `winRate` is the share of those datasets where it gained, not the share of
+  trades that won, and `totalPnlPct` sums `pnlPct` over them. `winRate` is absent when there are no
+  entries; `profitRatio` is absent then too, and also when no entry lost, which ranks as the best.
+- Every `byDataset` cell carries `entered`. With `entered` false the cell's `pnlPct` and `pnl` are
+  not a gain or a loss of the vector. `pnl` is in the currency of each dataset's instrument; only
+  `pnlPct` adds up across datasets.
+- `rank` picks the order, `winRate` (the default), `profitRatio` or `total`, without running
+  anything again.
+
+Like sweeps, groups are only readable and cancellable in the session that submitted them.
+
+### Notice data for a run
+
+A strategy that attaches live can read the data a notice carries. `submit_backtest` and
+`submit_sweep` take the same data as `attachContext`, a flat object of text to text, which the
+strategy reads in `onAttach` through `getData`, `hasData`, `getDataCount` and `getDataKey`. Send a
+number as text, for example `"72"`. The platform allows up to 32 entries, with lower-case keys such
+as `risk.score` of at most 64 characters and values of 1 to 256 characters, and answers `400` for an
+entry outside those limits. It is part of the run: the same request with other entries is another
+run. A sweep gives one object to every vector, offset and walk-forward fold, and it cannot be a grid
+axis.
 
 ### Example session
 

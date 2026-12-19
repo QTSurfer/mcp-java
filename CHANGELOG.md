@@ -6,6 +6,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.31.0] — 2026-12-19
+
+### Added ✨
+
+- `submit_sweep_group` runs one parameter grid over several of your own datasets, named as a
+  collection (optionally less some of its datasets) or as a list of at least two, and ranks each
+  parameter vector across all of them. It answers what a sweep of one dataset cannot: whether a
+  setting holds up beyond the dataset it was tuned on. It blocks until the platform accepts the
+  group and returns the group ID, the datasets the group froze and the effective seed.
+- `get_sweep_group_status` reads a group's progress, its failed datasets and a capped leaderboard,
+  in `winRate` (the default), `profitRatio` or `total` order. `RUNNING` keeps going;
+  `COMPLETED`, `PARTIAL` and `CANCELLED` are final. Every `byDataset` cell says whether the vector
+  `entered` that dataset, and `winRate` and `profitRatio` are reported as absent, not zero, when
+  they have no value.
+- `cancel_sweep_group` stops a running group and the sweep of every dataset in it; the datasets
+  that had already finished stay in the leaderboard.
+- `submit_backtest` and `submit_sweep` accept `attachContext`, a flat object of text to text that
+  gives a strategy the data a notice would deliver live, read in `onAttach`. Backtests and sweeps
+  of strategies that react to notice data can now be run without a live notice. It is not accepted
+  on a sweep group.
+
+### Changed 🔄
+
+- Depends on `sdk-java` 0.45.0, which adds sweep groups and notice data for a run.
+- The server instructions point to `submit_sweep_group` for ranking a grid across several datasets.
+
 ## [0.30.0] — 2026-12-18
 
 ### Added ✨

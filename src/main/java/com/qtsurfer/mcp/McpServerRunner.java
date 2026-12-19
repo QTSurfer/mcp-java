@@ -38,7 +38,9 @@ public final class McpServerRunner {
           + "Poll results with get_job_status. "
           + "To explore a strategy's parameter space, use submit_sweep rather than a loop "
           + "of backtests: it returns a ranked leaderboard with overfitting diagnostics, "
-          + "and get_sweep_sensitivity says which parameter actually mattered.";
+          + "and get_sweep_sensitivity says which parameter actually mattered. "
+          + "To rank a parameter grid across several of your own datasets, or a whole collection, "
+          + "use submit_sweep_group.";
 
   private static final Logger log = LoggerFactory.getLogger(McpServerRunner.class);
 

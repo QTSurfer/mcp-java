@@ -10,6 +10,8 @@ import com.qtsurfer.api.client.model.PoolDetail;
 
 import com.qtsurfer.api.client.model.Exchange;
 import com.qtsurfer.api.client.model.ExecuteSweepAccepted;
+import com.qtsurfer.api.client.model.ExecuteSweepGroupAccepted;
+import com.qtsurfer.api.client.model.ExecuteSweepGroupResult;
 import com.qtsurfer.api.client.model.ExecuteSweepResult;
 import com.qtsurfer.api.client.model.InstrumentDetail;
 import com.qtsurfer.api.client.model.StrategySummary;
@@ -39,6 +41,8 @@ import com.qtsurfer.api.client.model.StartLiveRequest;
 import com.qtsurfer.api.client.model.UpdateLiveRequest;
 import com.qtsurfer.api.client.model.SendLiveCommandRequest;
 import com.qtsurfer.api.client.model.SweepSensitivity;
+import com.qtsurfer.api.sdk.SweepGroupRank;
+import com.qtsurfer.api.sdk.SweepGroupRequest;
 import com.qtsurfer.api.sdk.SweepObjective;
 import com.qtsurfer.api.sdk.ValidationOutcome;
 import com.qtsurfer.api.sdk.SweepRequest;
@@ -71,7 +75,8 @@ import java.util.Optional;
  * A backtest result is addressable on the platform by exchange plus job id, so
  * {@link #getJobStatus} can answer for a run this process did not start. A sweep is only
  * reachable through the handle its submission returned, so the sweep read, cancel and
- * sensitivity calls answer for this session's sweeps and nothing else.
+ * sensitivity calls answer for this session's sweeps and nothing else. A sweep group is read
+ * the same way: through the handle its submission returned.
  */
 public interface BacktestingService {
 
@@ -293,6 +298,65 @@ public interface BacktestingService {
   /** Read sensitivity at a selected attach offset. */
   default Optional<SweepSensitivity> getSweepSensitivity(String sweepId, SweepObjective objective, String offset) {
     return getSweepSensitivity(sweepId, objective);
+  }
+
+  // ---- sweep groups ----------------------------------------------------------
+
+  /**
+   * Compile the strategy and submit one parameter sweep over several of the caller's own
+   * datasets, named as a collection (less some of its datasets) or as a list. Blocks until the
+   * platform accepts the group, because the group id does not exist before then. The platform
+   * prepares each dataset itself over the whole span of its current version, so the request has
+   * no instrument and no window.
+   *
+   * <p>The default throws, so a library consumer's own implementation keeps compiling.
+   *
+   * @param request the datasets and the grid
+   * @return the platform's acceptance: group id, the datasets it froze, the grid size, the total
+   *         runs, the effective seed, and whether this submission created anything
+   * @throws IllegalArgumentException on invalid input
+   * @throws RuntimeException on backend error
+   */
+  default ExecuteSweepGroupAccepted submitSweepGroup(SweepGroupRequest request) {
+    throw new UnsupportedOperationException("Sweep groups are unavailable");
+  }
+
+  /**
+   * Re-read the leaderboard of a sweep group submitted in this session, in the platform's
+   * default order. Readable while the group is still running, where the leaderboard counts only
+   * the datasets whose sweep has ended.
+   *
+   * @param groupId group identifier
+   * @return empty when the group is unknown to this session
+   */
+  default Optional<ExecuteSweepGroupResult> getSweepGroupStatus(String groupId) {
+    return getSweepGroupStatus(groupId, null);
+  }
+
+  /**
+   * Re-read the leaderboard of a sweep group submitted in this session in a chosen order. The
+   * order is a property of the read, not of the run: nothing runs again.
+   *
+   * @param groupId group identifier
+   * @param rank    order of the leaderboard; {@code null} takes the platform default
+   *                ({@link SweepGroupRank#WIN_RATE})
+   * @return empty when the group is unknown to this session
+   */
+  default Optional<ExecuteSweepGroupResult> getSweepGroupStatus(String groupId, SweepGroupRank rank) {
+    throw new UnsupportedOperationException("Sweep groups are unavailable");
+  }
+
+  /**
+   * Ask the platform to stop a sweep group submitted in this session, together with the sweep of
+   * every dataset in it. The platform reports the group as cancelled at once; the datasets that
+   * had already finished stay in the leaderboard.
+   *
+   * @param groupId group identifier
+   * @return {@code true} if the call stopped a group that was still running, {@code false} if
+   *         the group is unknown to this session or had already ended
+   */
+  default boolean cancelSweepGroup(String groupId) {
+    throw new UnsupportedOperationException("Sweep groups are unavailable");
   }
 
   // ---- strategies ------------------------------------------------------------

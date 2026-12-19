@@ -22,6 +22,8 @@ import com.qtsurfer.api.client.model.DatasetUploadSession;
 import com.qtsurfer.api.client.model.DatasetUploadState;
 import com.qtsurfer.api.client.model.DatasetWithLinks;
 import com.qtsurfer.api.client.model.ExecuteSweepAccepted;
+import com.qtsurfer.api.client.model.ExecuteSweepGroupAccepted;
+import com.qtsurfer.api.client.model.ExecuteSweepGroupResult;
 import com.qtsurfer.api.client.model.ExecuteSweepResult;
 import com.qtsurfer.api.client.model.ScalarStrategyParamValue;
 import com.qtsurfer.api.client.model.InstrumentDetail;
@@ -61,6 +63,10 @@ import com.qtsurfer.api.sdk.BacktestRequest;
 import com.qtsurfer.api.sdk.BoundedEquityCurve;
 import com.qtsurfer.api.sdk.DownloadFormat;
 import com.qtsurfer.api.sdk.Sweep;
+import com.qtsurfer.api.sdk.SweepGroup;
+import com.qtsurfer.api.sdk.SweepGroupOptions;
+import com.qtsurfer.api.sdk.SweepGroupRank;
+import com.qtsurfer.api.sdk.SweepGroupRequest;
 import com.qtsurfer.api.sdk.SweepObjective;
 import com.qtsurfer.api.sdk.SweepOptions;
 import com.qtsurfer.api.sdk.SweepRequest;
@@ -122,6 +128,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * {@link #getJobStatus} then reads it straight off the platform — see
  * {@link #fromPlatform}. Sweeps have no such route: every sweep read goes through the
  * {@link Sweep} handle its submission returned, so a sweep id from elsewhere is not answerable.
+ * Sweep groups work the same way, through their {@link SweepGroup} handle.
  */
 public class SdkBacktestingService implements BacktestingService {
 
@@ -133,6 +140,7 @@ public class SdkBacktestingService implements BacktestingService {
   private final UploadRoot downloadRoot;
   private final Map<String, SessionJob> jobs = new ConcurrentHashMap<>();
   private final Map<String, SessionSweep> sweeps = new ConcurrentHashMap<>();
+  private final Map<String, SweepGroup> sweepGroups = new ConcurrentHashMap<>();
 
   @Override
   public Account getAccount() {
@@ -837,6 +845,33 @@ public class SdkBacktestingService implements BacktestingService {
     SessionSweep sessionSweep = sweeps.get(sweepId);
     return sessionSweep == null ? Optional.empty()
         : Optional.of(sessionSweep.sweep().getSensitivity(objective, offset));
+  }
+
+  // ---- sweep groups ---------------------------------------------------------
+
+  @Override
+  public ExecuteSweepGroupAccepted submitSweepGroup(SweepGroupRequest request) {
+    SweepGroup group;
+    try {
+      group = qts.executeSweepGroup(request, SweepGroupOptions.defaults()).join();
+    } catch (Exception e) {
+      throw new RuntimeException("Sweep group submission failed: " + rootMessage(e), e);
+    }
+    sweepGroups.put(group.getId(), group);
+    log.info("Submitted sweep group {} ({} runs)", group.getId(), group.getAccepted().getTotalRuns());
+    return group.getAccepted();
+  }
+
+  @Override
+  public Optional<ExecuteSweepGroupResult> getSweepGroupStatus(String groupId, SweepGroupRank rank) {
+    SweepGroup group = sweepGroups.get(groupId);
+    return group == null ? Optional.empty() : Optional.of(group.getResult(rank));
+  }
+
+  @Override
+  public boolean cancelSweepGroup(String groupId) {
+    SweepGroup group = sweepGroups.get(groupId);
+    return group != null && group.cancel();
   }
 
   // ---- strategies ------------------------------------------------------------

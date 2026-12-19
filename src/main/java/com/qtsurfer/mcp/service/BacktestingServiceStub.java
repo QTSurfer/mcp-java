@@ -8,8 +8,14 @@ import com.qtsurfer.api.client.model.PoolDetail;
 
 import com.qtsurfer.api.client.model.Exchange;
 import com.qtsurfer.api.client.model.ExecuteSweepAccepted;
+import com.qtsurfer.api.client.model.ExecuteSweepGroupAccepted;
+import com.qtsurfer.api.client.model.ExecuteSweepGroupResult;
+import com.qtsurfer.api.client.model.ExecuteSweepGroupResultProgress;
 import com.qtsurfer.api.client.model.ExecuteSweepResult;
 import com.qtsurfer.api.client.model.InstrumentDetail;
+import com.qtsurfer.api.client.model.SweepGroupCell;
+import com.qtsurfer.api.client.model.SweepGroupDataset;
+import com.qtsurfer.api.client.model.SweepGroupVector;
 import com.qtsurfer.api.client.model.SweepHeatmap;
 import com.qtsurfer.api.client.model.SweepHeatmapCell;
 import com.qtsurfer.api.client.model.SweepMarginal;
@@ -47,6 +53,8 @@ import com.qtsurfer.api.client.model.WalkForwardResult;
 import com.qtsurfer.api.sdk.ParamAxis;
 import com.qtsurfer.api.sdk.BoundedEquityCurve;
 import com.qtsurfer.api.sdk.EquityCurvePoint;
+import com.qtsurfer.api.sdk.SweepGroupRank;
+import com.qtsurfer.api.sdk.SweepGroupRequest;
 import com.qtsurfer.api.sdk.SweepObjective;
 import com.qtsurfer.api.sdk.SweepRequest;
 import com.qtsurfer.api.sdk.ValidationOutcome;
@@ -84,7 +92,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * longer than any sane display cap, a {@code truncated} flag, plateau scores with neighbour
  * counts, and — when the request asks for it — a walk-forward block with one row per fold.
  * That is what lets the offline tests exercise the capping and the walk-forward shape without
- * a backend.
+ * a backend. A sweep group answers the same way: a capped leaderboard whose first vector never
+ * lost, whose last one entered no dataset, and whose cells say whether each one entered.
  */
 public class BacktestingServiceStub implements BacktestingService {
 
@@ -92,10 +101,14 @@ public class BacktestingServiceStub implements BacktestingService {
   private static final int STUB_LEADERBOARD_ROWS = 25;
   /** How many pair surfaces the stub's synthetic sensitivity carries, at most. */
   private static final int STUB_HEATMAP_CAP = 3;
+  /** The span every dataset of a synthetic sweep group claims. */
+  private static final OffsetDateTime STUB_GROUP_FROM = OffsetDateTime.parse("2026-01-01T00:00:00Z");
+  private static final OffsetDateTime STUB_GROUP_TO = OffsetDateTime.parse("2026-02-01T00:00:00Z");
 
   private final Map<String, JobSummary> jobs = new ConcurrentHashMap<>();
   private final Map<String, ExecuteSweepResult> sweeps = new ConcurrentHashMap<>();
   private final Map<String, SweepSensitivity> sensitivities = new ConcurrentHashMap<>();
+  private final Map<String, ExecuteSweepGroupResult> sweepGroups = new ConcurrentHashMap<>();
   private final Map<String, Collection> collections = new ConcurrentHashMap<>();
   private final Map<String, StrategySummary> strategies = new ConcurrentHashMap<>();
   private final Map<String, String> strategySource = new ConcurrentHashMap<>();
@@ -686,6 +699,149 @@ public class BacktestingServiceStub implements BacktestingService {
           SweepSensitivity.ObjectiveEnum.fromValue(objective.wire()));
     }
     return Optional.of(sensitivity);
+  }
+
+  // ---- sweep groups ---------------------------------------------------------
+
+  @Override
+  public ExecuteSweepGroupAccepted submitSweepGroup(SweepGroupRequest request) {
+    if (request.strategy().isBlank()) {
+      throw new IllegalArgumentException("strategyCode is required");
+    }
+    List<SweepGroupDataset> frozen = groupDatasets(request);
+    if (frozen.size() < 2) {
+      throw new IllegalArgumentException(
+          "A sweep group needs at least two datasets, this one holds " + frozen.size());
+    }
+    String groupId = "sg-" + UUID.randomUUID().toString().substring(0, 8);
+    Map<String, List<Object>> grid = enumerate(request.params());
+    int gridSize = grid.values().stream().mapToInt(List::size).reduce(1, (a, b) -> a * b);
+    int totalRuns = gridSize * frozen.size();
+
+    sweepGroups.put(groupId, syntheticGroupResult(groupId, frozen, grid, gridSize, totalRuns));
+    return new ExecuteSweepGroupAccepted()
+        .groupId(groupId)
+        .queued(true)
+        .datasets(frozen)
+        .gridSize(gridSize)
+        .totalRuns(totalRuns)
+        .seed(request.seed() != null ? request.seed() : 42L)
+        .offset(request.offset())
+        .attachDelay(request.attachDelay());
+  }
+
+  @Override
+  public Optional<ExecuteSweepGroupResult> getSweepGroupStatus(String groupId, SweepGroupRank rank) {
+    ExecuteSweepGroupResult result = sweepGroups.get(groupId);
+    if (result != null && rank != null) {
+      // The stub labels the order but does not reorder its synthetic rows.
+      result.setRank(ExecuteSweepGroupResult.RankEnum.fromValue(rank.wire()));
+    }
+    return Optional.ofNullable(result);
+  }
+
+  @Override
+  public boolean cancelSweepGroup(String groupId) {
+    ExecuteSweepGroupResult result = sweepGroups.get(groupId);
+    if (result == null || result.getStatus() == ExecuteSweepGroupResult.StatusEnum.CANCELLED) {
+      return false;
+    }
+    result.setStatus(ExecuteSweepGroupResult.StatusEnum.CANCELLED);
+    return true;
+  }
+
+  /**
+   * The datasets a group freezes at submit, in ascending order of id. A collection must exist and
+   * contributes its datasets less the excluded ones; an explicit list is taken as given.
+   */
+  private List<SweepGroupDataset> groupDatasets(SweepGroupRequest request) {
+    List<DatasetSummary> known = new ArrayList<>();
+    if (request.collectionId() != null) {
+      getCollection(request.collectionId());
+      for (DatasetSummary dataset : listDatasets(false, request.collectionId())) {
+        if (!request.excludeDatasetIds().contains(dataset.datasetId())) known.add(dataset);
+      }
+    } else {
+      for (String datasetId : request.datasetIds()) {
+        known.add(datasets.getOrDefault(datasetId, new DatasetSummary(
+            datasetId, datasetId, "BTC/USDT", null, "v-" + datasetId, null, null, null, null, null)));
+      }
+    }
+    known.sort(Comparator.comparing(DatasetSummary::datasetId));
+    List<SweepGroupDataset> frozen = new ArrayList<>(known.size());
+    for (DatasetSummary dataset : known) {
+      frozen.add(new SweepGroupDataset()
+          .datasetId(dataset.datasetId())
+          .versionId(dataset.currentVersionId() != null ? dataset.currentVersionId() : "v-" + dataset.datasetId())
+          .name(dataset.name())
+          .instrument(dataset.instrument())
+          .from(STUB_GROUP_FROM).to(STUB_GROUP_TO)
+          .requestId("prep-" + dataset.datasetId())
+          .sweepId("sw-" + dataset.datasetId())
+          .status(SweepGroupDataset.StatusEnum.COMPLETED));
+    }
+    return frozen;
+  }
+
+  /**
+   * A finished group over {@code frozen}. The first vector gained on every dataset, so it has no
+   * {@code profitRatio}; the last one, when there is more than one, entered none, so it has neither
+   * a {@code winRate} nor a {@code profitRatio}; every other vector lost on the first dataset.
+   */
+  private static ExecuteSweepGroupResult syntheticGroupResult(String groupId,
+      List<SweepGroupDataset> frozen, Map<String, List<Object>> grid, int gridSize, int totalRuns) {
+    int carried = Math.min(gridSize, STUB_LEADERBOARD_ROWS);
+    int datasetCount = frozen.size();
+    List<SweepGroupVector> rows = new ArrayList<>(carried);
+    for (int i = 0; i < carried; i++) {
+      boolean neverLost = i == 0;
+      boolean noEntries = carried > 1 && i == carried - 1;
+      SweepGroupVector vector = new SweepGroupVector()
+          .rank(i + 1).gridIx(i)
+          .datasets(datasetCount)
+          .aborted(false);
+      vectorAt(grid, i).forEach(vector::putParamsItem);
+      int entries = noEntries ? 0 : datasetCount;
+      int wins = noEntries ? 0 : (neverLost ? datasetCount : datasetCount - 1);
+      double total = 0.0;
+      for (int d = 0; d < datasetCount; d++) {
+        double pnlPct = noEntries ? 0.0 : (!neverLost && d == 0 ? -1.5 : 3.2 - i * 0.1);
+        total += pnlPct;
+        vector.addByDatasetItem(new SweepGroupCell()
+            .datasetId(frozen.get(d).getDatasetId())
+            .trades(noEntries ? 0 : 10 + d)
+            .entered(!noEntries)
+            .pnlPct(pnlPct).pnl(pnlPct * 10)
+            .aborted(false));
+      }
+      vector.entries(entries).wins(wins).totalPnlPct(total);
+      if (!noEntries) vector.winRate((double) wins / entries);
+      if (!noEntries && !neverLost) vector.profitRatio(2.0 - i * 0.05);
+      rows.add(vector);
+    }
+    return new ExecuteSweepGroupResult()
+        .groupId(groupId)
+        .status(ExecuteSweepGroupResult.StatusEnum.COMPLETED)
+        .rank(ExecuteSweepGroupResult.RankEnum.WIN_RATE)
+        .datasets(frozen)
+        .progress(new ExecuteSweepGroupResultProgress()
+            .datasetsDone(datasetCount).datasets(datasetCount)
+            .runsDone((long) totalRuns).runs((long) totalRuns))
+        .leaderboardSize(gridSize)
+        .truncated(gridSize > carried)
+        .leaderboard(rows);
+  }
+
+  /** The parameter vector at {@code index} of the grid, axes taken in the order of {@code enumerate}. */
+  private static Map<String, Object> vectorAt(Map<String, List<Object>> grid, int index) {
+    Map<String, Object> vector = new LinkedHashMap<>();
+    int remaining = index;
+    for (Map.Entry<String, List<Object>> axis : grid.entrySet()) {
+      int size = axis.getValue().size();
+      vector.put(axis.getKey(), axis.getValue().get(remaining % size));
+      remaining /= size;
+    }
+    return vector;
   }
 
   // ---- synthetic sweep payloads ---------------------------------------------
