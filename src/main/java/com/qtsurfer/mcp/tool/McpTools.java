@@ -139,7 +139,7 @@ public final class McpTools {
       List.of("exchangeId", "instrument", "datasetId", "datasetVersionId", "from", "to");
   /** Arguments of a single-dataset sweep that the platform does not take on a sweep group. */
   private static final List<String> GROUP_UNSUPPORTED_FIELDS =
-      List.of("offsets", "walkForward", "storeSignals", "attachContext");
+      List.of("offsets", "walkForward", "storeSignals", "attachContext", "cadence");
 
   public static List<SyncToolSpecification> build(BacktestingService service, String apiUrl) {
     return List.of(
@@ -884,7 +884,9 @@ public final class McpTools {
             + "and retained signals consume the account's storage quota. "
             + "To try the same strategy at many parameter settings, use submit_sweep instead of "
             + "calling this in a loop. Set attachContext to give a strategy that reads notice data in "
-            + "onAttach the data a notice would deliver live. If execution returns HTTP 409 because the "
+            + "onAttach the data a notice would deliver live. Set cadence to run at a bar width other "
+            + "than the default; the response reports the cadence the run uses. "
+            + "If execution returns HTTP 409 because the "
             + "compiled strategy is incompatible with the current engine, register the same source again "
             + "and resubmit with the new compilation; do not retry the stale compiled strategy.")
         .inputSchema(schema(
@@ -904,6 +906,7 @@ public final class McpTools {
                 "offset", prop("string", "Attach after this duration or at this ISO-8601 date-time"),
                 "attachDelay", prop("string", "Additional attach delay, such as 5s"),
                 "attachContext", attachContextProp("the run"),
+                "cadence", cadenceProp("the run"),
                 "equityCurve", prop("object", "Optional {resample,differential,outMode}; outMode is array, short or url"),
                 "type", dataTypeProp()),
             List.of("strategyCode", "from", "to")))
@@ -922,13 +925,17 @@ public final class McpTools {
             builder.type(parseDataType(args));
             Map<String, String> attachContext = parseAttachContext(args.get("attachContext"));
             if (attachContext != null) builder.attachContext(attachContext);
+            String cadence = optionalCadence(args);
+            if (cadence != null) builder.cadence(cadence);
             Map<String, Object> params = parseBacktestParams(args.get("params"));
             if (!params.isEmpty()) builder.params(params);
             if (args.containsKey("storeSignals")) builder.storeSignals(optionalBoolean(args, "storeSignals", false));
             EquityCurveOptions equityCurve = parseBacktestCurve(args.get("equityCurve"));
             if (equityCurve != null) builder.equityCurve(equityCurve);
             String jobId = service.submitBacktest(builder.build());
+            String effectiveCadence = service.getBacktestCadence(jobId).orElse(null);
             return text("Backtest submitted. Job ID: " + jobId
+                + (effectiveCadence == null ? "" : "\nCadence: " + effectiveCadence)
                 + "\nUse get_job_status with jobId=\"" + jobId + "\" to poll results.");
           } catch (IllegalArgumentException e) {
             return error(e.getMessage());
@@ -1157,6 +1164,8 @@ public final class McpTools {
             + "emitted signals: it is disabled by default and retained signals consume storage quota. "
             + "Set attachContext to give a strategy that reads notice data in onAttach the data a "
             + "notice would deliver live; the whole sweep reads one set of entries. "
+            + "Set cadence to run every trial at a bar width other than the default; the response "
+            + "reports the cadence the sweep uses. "
             + "To run the same grid over several of your own datasets and rank each vector across all "
             + "of them, use submit_sweep_group. "
             + "If execution returns HTTP 409 because the compiled strategy is incompatible with the "
@@ -1201,6 +1210,7 @@ public final class McpTools {
                 "offsets", Map.of("type", "array", "items", Map.of("type", "string"),
                     "description", "Compare 2–16 attach points. Mutually exclusive with offset and walkForward"),
                 "attachContext", attachContextProp("the sweep"),
+                "cadence", cadenceProp("the sweep"),
                 "equityCurve", prop("object", "Optional {mode,n,maxPct,resample,differential,outMode}; "
                     + "controls retained sweep-run curves.")),
             List.of("strategyCode", "from", "to", "params")))
@@ -1229,6 +1239,8 @@ public final class McpTools {
             }
             Map<String, String> attachContext = parseAttachContext(args.get("attachContext"));
             if (attachContext != null) builder.attachContext(attachContext);
+            String cadence = optionalCadence(args);
+            if (cadence != null) builder.cadence(cadence);
             builder.type(parseDataType(args));
             String objective = optional(args, "objective");
             if (objective != null) builder.objective(parseObjective(objective));
@@ -1245,7 +1257,8 @@ public final class McpTools {
             if (equityCurve != null) builder.equityCurve(equityCurve);
 
             ExecuteSweepAccepted accepted = service.submitSweep(builder.build());
-            return text(formatAccepted(accepted));
+            String effectiveCadence = service.getSweepCadence(accepted.getSweepId()).orElse(null);
+            return text(formatAccepted(accepted, effectiveCadence));
           } catch (IllegalArgumentException | NullPointerException e) {
             return error(e.getMessage());
           } catch (Exception e) {
@@ -1254,9 +1267,10 @@ public final class McpTools {
         });
   }
 
-  private static String formatAccepted(ExecuteSweepAccepted accepted) {
+  private static String formatAccepted(ExecuteSweepAccepted accepted, String cadence) {
     StringBuilder sb = new StringBuilder("Sweep submitted. Sweep ID: ")
         .append(accepted.getSweepId()).append('\n');
+    if (cadence != null) sb.append("Cadence: ").append(cadence).append('\n');
     if (accepted.getTotalRuns() != null) {
       sb.append("Runs: ").append(accepted.getTotalRuns());
       if (accepted.getShards() != null) sb.append(" across ").append(accepted.getShards()).append(" shard(s)");
@@ -1714,7 +1728,7 @@ public final class McpTools {
             + "the collection later is not in a group already submitted, and the answer lists the "
             + "datasets it froze. "
             + "There is no exchangeId, instrument, from or to: the data is your datasets. A group "
-            + "does not take offsets, walkForward, storeSignals or attachContext either; for those, "
+            + "does not take offsets, walkForward, storeSignals, attachContext or cadence either; for those, "
             + "use submit_sweep on one dataset. Set type=kline when the strategy reads candles: "
             + "every dataset must then hold candles, while a ticker group accepts either. "
             + "This call blocks until the platform accepts the group: it compiles the strategy and "
@@ -3060,6 +3074,26 @@ public final class McpTools {
       context.put(key, text);
     });
     return context;
+  }
+
+  /**
+   * The schema entry for the bar width a run reads.
+   *
+   * @param scope what the cadence belongs to, worded for the description: the run, or the sweep
+   */
+  private static Map<String, Object> cadenceProp(String scope) {
+    return prop("string",
+        "Optional bar width " + scope + " reads, such as 1m, 15m or 1h. Omit it for the default: the "
+            + "plan's default for an exchange instrument, or the dataset's own cadence for a "
+            + "datasetId. A cadence outside your plan is refused (402), not replaced by another "
+            + "one. A dataset takes its own cadence or any coarser one that is an exact multiple of "
+            + "it, whatever the plan. Not valid on a sweep group.");
+  }
+
+  /** The cadence a tool call names, or {@code null} when it names none. The platform judges the label. */
+  private static String optionalCadence(Map<String, Object> args) {
+    String cadence = optional(args, "cadence");
+    return cadence == null ? null : cadence.trim();
   }
 
   /** An optional array of non-blank strings; {@code null} when the argument is absent. */

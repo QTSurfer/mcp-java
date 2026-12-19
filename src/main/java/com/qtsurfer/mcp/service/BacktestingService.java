@@ -184,6 +184,21 @@ public interface BacktestingService {
   }
 
   /**
+   * The cadence a backtest submitted in this session reads, as the platform reported it when it
+   * prepared the data: the one the request named or, when it named none, the default of the
+   * account's plan (the dataset's own cadence for a dataset). Session-scoped, like
+   * {@link #cancelBacktest}: the cadence lives on the handle the submission returned.
+   *
+   * <p>The default reports none, so a library consumer's own implementation keeps compiling.
+   *
+   * @param jobId execution identifier returned by {@link #submitBacktest(BacktestRequest)}
+   * @return empty when the job is unknown to this session or the platform reported no cadence
+   */
+  default Optional<String> getBacktestCadence(String jobId) {
+    return Optional.empty();
+  }
+
+  /**
    * Current status of a backtest job.
    *
    * <p>Jobs submitted in this session are answered from local state. Any other job id is
@@ -245,6 +260,21 @@ public interface BacktestingService {
    * @throws RuntimeException on backend error
    */
   ExecuteSweepAccepted submitSweep(SweepRequest request);
+
+  /**
+   * The cadence every trial of a sweep submitted in this session reads, as the platform reported
+   * it when it prepared the data: the one the request named or, when it named none, the default of
+   * the account's plan (the dataset's own cadence for a dataset). Session-scoped, like
+   * {@link #cancelSweep}.
+   *
+   * <p>The default reports none, so a library consumer's own implementation keeps compiling.
+   *
+   * @param sweepId sweep identifier returned by {@link #submitSweep(SweepRequest)}
+   * @return empty when the sweep is unknown to this session or the platform reported no cadence
+   */
+  default Optional<String> getSweepCadence(String sweepId) {
+    return Optional.empty();
+  }
 
   /**
    * Re-read the leaderboard of a sweep submitted in this session, in the platform's default

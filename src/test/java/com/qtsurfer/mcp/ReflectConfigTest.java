@@ -83,6 +83,7 @@ class ReflectConfigTest {
       MODEL + "CollectionCreateRequest",
       MODEL + "CollectionUpdateRequest",
       MODEL + "DatasetMoveRequest",
+      MODEL + "CreateDatasetRequest",
       MODEL + "DatasetImportRequest",
       MODEL + "DatasetImportRequest$TypeEnum",
       MODEL + "DatasetImportRequest$CadenceEnum",
@@ -126,6 +127,11 @@ class ReflectConfigTest {
    * it. A backtest's {@code ResultMap} is the clearest case: it arrives from the platform on
    * every poll, and the service maps it to its own record, so the type never appears in a
    * signature the walk can follow.
+   *
+   * <p>The same holds for the dataset calls whose answer the service flattens into a
+   * {@code DatasetSummary} or a result record, or drops: the client deserializes the whole body
+   * first, so a type missing here makes a call that succeeded on the platform report a failure
+   * (or, for a read, a dataset that does not exist).
    */
   private static final List<String> PINNED_WORKFLOW_INTERMEDIATES = List.of(
       MODEL + "AbstractOpenApiSchema",
@@ -151,6 +157,16 @@ class ReflectConfigTest {
       MODEL + "CompileStrategy200Response",
       MODEL + "DataSourceType",
       MODEL + "Dataset",
+      // get_dataset and move_dataset: the client deserializes the dataset with its self link,
+      // though the service returns a DatasetSummary.
+      MODEL + "DatasetWithLinks",
+      // upload_dataset, get_dataset_upload and delete_dataset: deserialized by the client,
+      // flattened to a result record or discarded by the service.
+      MODEL + "DatasetCreated",
+      MODEL + "DatasetUploadSession",
+      MODEL + "DatasetUploadState",
+      MODEL + "FinalizeDatasetUpload202Response",
+      MODEL + "DeleteDataset200Response",
       MODEL + "DatasetImportCreated",
       MODEL + "DatasetImportCreated$StatusEnum",
       MODEL + "DatasetImportState",
@@ -158,6 +174,8 @@ class ReflectConfigTest {
       MODEL + "DeleteStrategy200Response",
       MODEL + "DeleteStrategy200Response$DeletedEnum",
       MODEL + "GetStrategyCode200Response",
+      // The SDK reads the body of a 403 into this type to name the missing scope.
+      MODEL + "InsufficientScopeError",
       MODEL + "InstrumentLinks",
       MODEL + "InstrumentListMeta",
       MODEL + "InstrumentListMeta$SegmentEnum",

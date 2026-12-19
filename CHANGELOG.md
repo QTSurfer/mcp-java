@@ -6,6 +6,36 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.32.0] — 2026-12-19
+
+### Added ✨
+
+- `submit_backtest` and `submit_sweep` accept `cadence`, the bar width a run or a sweep reads, such
+  as `1m`, `15m` or `1h`. Omit it for the default: the plan's default for an exchange
+  instrument, or the dataset's own cadence for a `datasetId`, which also accepts any coarser
+  cadence that is an exact multiple of its own. A cadence the plan does not include is
+  refused (`402`), not replaced by another one. The label is passed on as given: the platform
+  judges it.
+- Both responses report the cadence in effect, the default included when none was named, as
+  `Cadence: ...`. When the platform reports none, the line is left out.
+- `submit_sweep_group` refuses `cadence`, as it does the other options a group does not take,
+  instead of dropping it.
+
+### Fixed 🐛
+
+- `move_dataset` no longer reports `HTTP 0` for a dataset that did move. In the native binary the
+  platform's answer could not be read, because the dataset type the client deserializes for it
+  was not registered for reflection. The other dataset tools that read the same answers
+  (`get_dataset`, `upload_dataset`, `get_dataset_upload`, `finalize_dataset_upload`,
+  `delete_dataset`) have their types registered too, as does the error body of a `403` that names
+  the missing scope.
+
+### Changed 🔄
+
+- Depends on `sdk-java` 0.46.0, which adds the cadence of a backtest and a sweep and its effective
+  value, and waits and reads again when the platform answers `429` while it polls, instead of
+  failing.
+
 ## [0.31.0] — 2026-12-19
 
 ### Added ✨

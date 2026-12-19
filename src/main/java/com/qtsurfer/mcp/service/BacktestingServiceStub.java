@@ -107,6 +107,8 @@ public class BacktestingServiceStub implements BacktestingService {
 
   private final Map<String, JobSummary> jobs = new ConcurrentHashMap<>();
   private final Map<String, ExecuteSweepResult> sweeps = new ConcurrentHashMap<>();
+  /** Cadence each submitted run or sweep named; the stub has no plan, so it has no default to report. */
+  private final Map<String, String> cadences = new ConcurrentHashMap<>();
   private final Map<String, SweepSensitivity> sensitivities = new ConcurrentHashMap<>();
   private final Map<String, ExecuteSweepGroupResult> sweepGroups = new ConcurrentHashMap<>();
   private final Map<String, Collection> collections = new ConcurrentHashMap<>();
@@ -551,7 +553,14 @@ public class BacktestingServiceStub implements BacktestingService {
         jobId,
         new JobSummary(jobId, request.datasetId() == null ? request.instrument() : "dataset:" + request.datasetId(),
             request.exchangeId(), JobStatus.EXECUTING, Instant.now().toString()));
+    if (request.cadence() != null) cadences.put(jobId, request.cadence());
     return jobId;
+  }
+
+  /** {@inheritDoc} The stub reports only a cadence the request named: it has no plan default. */
+  @Override
+  public Optional<String> getBacktestCadence(String jobId) {
+    return Optional.ofNullable(cadences.get(jobId));
   }
 
   /**
@@ -645,6 +654,7 @@ public class BacktestingServiceStub implements BacktestingService {
 
     sweeps.put(sweepId, syntheticResult(sweepId, gridSize, wf));
     sensitivities.put(sweepId, syntheticSensitivity(sweepId, grid));
+    if (request.cadence() != null) cadences.put(sweepId, request.cadence());
 
     ExecuteSweepAccepted accepted = new ExecuteSweepAccepted()
         .sweepId(sweepId)
@@ -660,6 +670,12 @@ public class BacktestingServiceStub implements BacktestingService {
           .totalRuns(gridSize * wf.folds()));
     }
     return accepted;
+  }
+
+  /** {@inheritDoc} The stub reports only a cadence the request named: it has no plan default. */
+  @Override
+  public Optional<String> getSweepCadence(String sweepId) {
+    return Optional.ofNullable(cadences.get(sweepId));
   }
 
   @Override

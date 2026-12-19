@@ -2,6 +2,7 @@ package com.qtsurfer.mcp;
 
 import com.qtsurfer.api.client.model.CollectionCreateRequest;
 import com.qtsurfer.api.client.model.SweepGroupVector;
+import com.qtsurfer.api.sdk.BacktestRequest;
 import com.qtsurfer.api.sdk.ParamAxis;
 import com.qtsurfer.api.sdk.SweepGroupRank;
 import com.qtsurfer.api.sdk.SweepGroupRequest;
@@ -71,6 +72,18 @@ class BacktestingServiceStubTest {
   void submitBacktestReturnsJobId() {
     assertThat(stub.submitBacktest("// code", "binance", "BTC/USDT", "2024-01-01", "2024-03-31"))
         .startsWith("bt-");
+  }
+
+  @Test
+  void aBacktestReportsOnlyTheCadenceItNamed() {
+    String named = stub.submitBacktest(BacktestRequest.builder().strategy("// code")
+        .exchangeId("binance").instrument("BTC/USDT").from("2024-01-01").to("2024-03-31")
+        .cadence("15m").build());
+    String unnamed = stub.submitBacktest("// code", "binance", "BTC/USDT", "2024-01-01", "2024-03-31");
+
+    assertThat(stub.getBacktestCadence(named)).contains("15m");
+    assertThat(stub.getBacktestCadence(unnamed)).as("the stub has no plan default").isEmpty();
+    assertThat(stub.getBacktestCadence("bt-unknown")).isEmpty();
   }
 
   @Test
@@ -181,6 +194,19 @@ class BacktestingServiceStubTest {
     assertThat(accepted.getSweepId()).startsWith("sw-");
     assertThat(accepted.getTotalRuns()).isEqualTo(40);
     assertThat(accepted.getWalkForward()).isNull();
+  }
+
+  @Test
+  void aSweepReportsOnlyTheCadenceItNamed() {
+    String named = stub.submitSweep(SweepRequest.builder()
+        .strategy("// code").exchangeId("binance").instrument("BTC/USDT")
+        .from("2024-01-01").to("2024-03-31")
+        .param("rsiPeriod", ParamAxis.range(1, 40, 1)).cadence("1h").build()).getSweepId();
+    String unnamed = stub.submitSweep(sweepRequest(0)).getSweepId();
+
+    assertThat(stub.getSweepCadence(named)).contains("1h");
+    assertThat(stub.getSweepCadence(unnamed)).as("the stub has no plan default").isEmpty();
+    assertThat(stub.getSweepCadence("sw-unknown")).isEmpty();
   }
 
   @Test

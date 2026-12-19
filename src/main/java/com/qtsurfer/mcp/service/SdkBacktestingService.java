@@ -656,6 +656,13 @@ public class SdkBacktestingService implements BacktestingService {
   }
 
   @Override
+  public Optional<String> getBacktestCadence(String jobId) {
+    SessionJob job = jobs.get(jobId);
+    return job == null || job.backtest() == null
+        ? Optional.empty() : Optional.ofNullable(job.backtest().cadence());
+  }
+
+  @Override
   public Optional<JobSummary> getJobStatus(String jobId, String exchangeId) {
     return getJobStatus(jobId, exchangeId, DataSourceType.TICKER);
   }
@@ -801,6 +808,12 @@ public class SdkBacktestingService implements BacktestingService {
     log.info("Submitted sweep {} ({} {} {} → {})", sweep.id(),
         request.exchangeId(), request.instrument(), request.from(), request.to());
     return sweep.getAccepted();
+  }
+
+  @Override
+  public Optional<String> getSweepCadence(String sweepId) {
+    SessionSweep sessionSweep = sweeps.get(sweepId);
+    return sessionSweep == null ? Optional.empty() : Optional.ofNullable(sessionSweep.sweep().getCadence());
   }
 
   @Override

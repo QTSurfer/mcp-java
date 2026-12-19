@@ -697,6 +697,113 @@ class McpToolsTest {
     assertThat(stub.sweep.type()).isEqualTo(DataSourceType.KLINE);
   }
 
+  // ---- cadence of a run ------------------------------------------------------------
+
+  @Test
+  void submitBacktestHandsItsCadenceToTheRunAndReportsTheOneInEffect() {
+    RecordingStub stub = new RecordingStub();
+    var server = McpTools.build(stub, "https://api.qtsurfer.net/v1");
+    Map<String, Object> args = Map.of("strategyCode", STRATEGY, "exchangeId", "binance",
+        "instrument", "BTC/USDT", "from", "2026-08-01", "to", "2026-08-02");
+
+    String withoutCadence = callText(server, "submit_backtest", args);
+    assertThat(stub.backtest.cadence()).as("none given, none sent").isNull();
+    assertThat(withoutCadence).as("the platform reported none").doesNotContain("Cadence");
+
+    Map<String, Object> withCadence = new LinkedHashMap<>(args);
+    withCadence.put("cadence", " 15m ");
+    String named = callText(server, "submit_backtest", withCadence);
+    assertThat(stub.backtest.cadence()).isEqualTo("15m");
+    assertThat(named).contains("Cadence: 15m");
+    assertThat(named.indexOf("Cadence: 15m")).as("after the job id, before the polling hint")
+        .isBetween(named.indexOf("bt-"), named.indexOf("get_job_status"));
+
+    withCadence.put("cadence", "  ");
+    callText(server, "submit_backtest", withCadence);
+    assertThat(stub.backtest.cadence()).as("a blank cadence is no cadence").isNull();
+  }
+
+  @Test
+  void submitBacktestOverADatasetPassesAnyCadenceOnToThePlatform() {
+    RecordingStub stub = new RecordingStub();
+    var server = McpTools.build(stub, "https://api.qtsurfer.net/v1");
+
+    // A dataset takes any exact multiple of its own cadence, 15s included, whatever the plan:
+    // only the platform can say whether a label fits, so the tool does not check it.
+    String text = callText(server, "submit_backtest", Map.of("strategyCode", STRATEGY,
+        "datasetId", "ds_1", "from", "2026-08-01", "to", "2026-08-02", "cadence", "15s"));
+    assertThat(stub.backtest.cadence()).isEqualTo("15s");
+    assertThat(text).contains("Cadence: 15s");
+  }
+
+  @Test
+  void submitBacktestReportsTheDefaultCadenceThePlatformChose() {
+    var server = McpTools.build(new BacktestingServiceStub() {
+      @Override
+      public Optional<String> getBacktestCadence(String jobId) {
+        return Optional.of("5m");
+      }
+    }, "https://api.qtsurfer.net/v1");
+
+    assertThat(callText(server, "submit_backtest", Map.of("strategyCode", STRATEGY,
+        "exchangeId", "binance", "instrument", "BTC/USDT", "from", "2026-08-01", "to", "2026-08-02")))
+        .as("the cadence in effect is reported even though none was named")
+        .contains("Cadence: 5m");
+  }
+
+  @Test
+  void submitSweepHandsItsCadenceToTheSweepAndReportsTheOneInEffect() {
+    RecordingStub stub = new RecordingStub();
+    var server = McpTools.build(stub, "https://api.qtsurfer.net/v1");
+    Map<String, Object> args = new LinkedHashMap<>(Map.of("strategyCode", STRATEGY, "datasetId", "ds_1",
+        "from", "2026-08-01", "to", "2026-08-02",
+        "params", Map.of("multiplier", Map.of("values", List.of(2, 3)))));
+
+    String withoutCadence = callText(server, "submit_sweep", args);
+    assertThat(stub.sweep.cadence()).as("none given, none sent").isNull();
+    assertThat(withoutCadence).as("the platform reported none").doesNotContain("Cadence");
+
+    args.put("cadence", "1h");
+    String named = callText(server, "submit_sweep", args);
+    assertThat(stub.sweep.cadence()).isEqualTo("1h");
+    assertThat(named).contains("Cadence: 1h");
+    assertThat(named.indexOf("Cadence: 1h")).as("after the sweep id, before the polling hint")
+        .isBetween(named.indexOf("sw-"), named.indexOf("get_sweep_status"));
+
+    args.put("cadence", "15s");
+    callText(server, "submit_sweep", args);
+    assertThat(stub.sweep.cadence()).as("the label is the platform's to judge").isEqualTo("15s");
+  }
+
+  @Test
+  void submitSweepReportsTheDefaultCadenceThePlatformChose() {
+    var server = McpTools.build(new BacktestingServiceStub() {
+      @Override
+      public Optional<String> getSweepCadence(String sweepId) {
+        return Optional.of("1m");
+      }
+    }, "https://api.qtsurfer.net/v1");
+
+    assertThat(callText(server, "submit_sweep", Map.of("strategyCode", STRATEGY, "datasetId", "ds_1",
+        "from", "2026-08-01", "to", "2026-08-02",
+        "params", Map.of("multiplier", Map.of("values", List.of(2, 3))))))
+        .as("the cadence in effect is reported even though none was named")
+        .contains("Cadence: 1m");
+  }
+
+  @Test
+  void bothSubmitToolsOfferCadenceAsAnOptionalText() {
+    for (String name : List.of("submit_backtest", "submit_sweep")) {
+      var schema = tool(name).tool().inputSchema();
+      assertThat(schema.properties()).as(name).containsKey("cadence");
+      assertThat(schema.required()).as(name).doesNotContain("cadence");
+      Map<?, ?> property = (Map<?, ?>) schema.properties().get("cadence");
+      assertThat(property.get("type")).as(name).isEqualTo("string");
+      assertThat((String) property.get("description")).as(name)
+          .contains("plan", "refused (402), not replaced", "Not valid on a sweep group");
+    }
+  }
+
   // ---- notice data for a run ----------------------------------------------------------
 
   @Test
@@ -1393,6 +1500,7 @@ class McpToolsTest {
     refused.put("walkForward", Map.of("folds", 3));
     refused.put("storeSignals", true);
     refused.put("attachContext", Map.of("risk.score", "72"));
+    refused.put("cadence", "1h");
 
     refused.forEach((name, value) -> {
       Map<String, Object> args = new LinkedHashMap<>(Map.of("strategyCode", STRATEGY,
@@ -1448,7 +1556,7 @@ class McpToolsTest {
         "datasetIds", "type", "params", "objective", "sampler", "samples", "seed", "offset",
         "attachDelay", "equityCurve")
         .doesNotContainKeys("exchangeId", "instrument", "from", "to", "datasetId", "offsets",
-            "walkForward", "storeSignals", "attachContext");
+            "walkForward", "storeSignals", "attachContext", "cadence");
     assertThat(submit.required()).containsExactlyInAnyOrder("strategyCode", "params");
 
     var status = tool("get_sweep_group_status").tool().inputSchema();
