@@ -38,8 +38,8 @@ class McpServerIT {
   }
 
   @Test
-  void registersExactlyFiftyNineTools() {
-    assertThat(runner.getServer().listTools()).hasSize(59);
+  void registersExactlySixtyOneTools() {
+    assertThat(runner.getServer().listTools()).hasSize(61);
   }
 
   @Test
@@ -51,10 +51,10 @@ class McpServerIT {
         "finalize_dataset_upload", "delete_dataset", "list_exchanges", "get_exchange_listings", "list_instruments", "list_pools", "download_tickers",
         "download_klines", "submit_backtest",
         "get_job_status", "cancel_backtest", "get_equity_curve", "list_jobs",
-        "submit_sweep", "get_sweep_status", "get_sweep_run_equity_curve", "cancel_sweep", "get_sweep_sensitivity",
+        "submit_sweep", "validate_sweep", "get_sweep_status", "get_sweep_run_equity_curve", "cancel_sweep", "get_sweep_sensitivity",
         "submit_sweep_group", "get_sweep_group_status", "cancel_sweep_group",
         "list_strategies", "validate_strategy", "get_strategy", "delete_strategy", "get_strategy_code",
-        "get_account", "get_account_usage", "start_live", "attach_live_source", "detach_live_source", "get_live", "get_live_run", "get_live_run_deliveries", "get_live_run_instruments", "get_live_run_trades", "stop_live", "rotate_live_stream", "revoke_live_stream", "list_live",
+        "get_account", "get_plans", "get_account_usage", "start_live", "attach_live_source", "detach_live_source", "get_live", "get_live_run", "get_live_run_deliveries", "get_live_run_instruments", "get_live_run_trades", "stop_live", "rotate_live_stream", "revoke_live_stream", "list_live",
         "list_public_live", "update_live", "update_live_params", "send_live_command", "get_live_signals");
   }
 

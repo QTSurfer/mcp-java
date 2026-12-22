@@ -96,6 +96,8 @@ import com.qtsurfer.mcp.model.JobStatus;
 import com.qtsurfer.mcp.model.MarketDataDownload;
 import com.qtsurfer.mcp.service.BacktestingService;
 
+import java.util.stream.Collectors;
+
 import java.time.OffsetDateTime;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
@@ -170,7 +172,8 @@ public final class McpTools {
         cancelBacktest(service),
         getEquityCurve(service),
         listJobs(service),
-        submitSweep(service),
+        submitSweep(service, false),
+        submitSweep(service, true),
         getSweepStatus(service),
         getSweepRunEquityCurve(service),
         cancelSweep(service),
@@ -184,6 +187,7 @@ public final class McpTools {
         deleteStrategy(service),
         getStrategyCode(service),
         getAccount(service),
+        getPlans(service),
         getAccountUsage(service),
         startLive(service),
         attachLiveSource(service),
@@ -396,7 +400,7 @@ public final class McpTools {
         List<DatasetSummary> datasets = collectionId == null ? service.listDatasets(includeDeleted)
             : service.listDatasets(includeDeleted, collectionId);
         if (datasets.isEmpty()) return text("No datasets found for this account.");
-        return text(datasets.stream().map(McpTools::formatDataset).collect(java.util.stream.Collectors.joining("\n")));
+        return text(datasets.stream().map(McpTools::formatDataset).collect(Collectors.joining("\n")));
       } catch (Exception e) {
         return error("Failed to list datasets: " + e.getMessage());
       }
@@ -428,7 +432,7 @@ public final class McpTools {
         List<Collection> collections = service.listCollections();
         if (collections.isEmpty()) return text("No dataset collections.");
         return text(collections.stream().map(McpTools::formatCollection)
-            .collect(java.util.stream.Collectors.joining("\n")));
+            .collect(Collectors.joining("\n")));
       } catch (Exception e) {
         return error("list_collections failed: " + e.getMessage());
       }
@@ -923,7 +927,7 @@ public final class McpTools {
             String attachDelay = optional(args, "attachDelay");
             if (attachDelay != null) builder.attachDelay(attachDelay);
             builder.type(parseDataType(args));
-            Map<String, String> attachContext = parseAttachContext(args.get("attachContext"));
+            Map<String, Object> attachContext = objectMap(args.get("attachContext"), "attachContext");
             if (attachContext != null) builder.attachContext(attachContext);
             String cadence = optionalCadence(args);
             if (cadence != null) builder.cadence(cadence);
@@ -1143,10 +1147,14 @@ public final class McpTools {
 
   // ---- submit_sweep -------------------------------------------------------
 
-  private static SyncToolSpecification submitSweep(BacktestingService service) {
+  private static SyncToolSpecification submitSweep(BacktestingService service, boolean validationOnly) {
     Tool tool = Tool.builder()
-        .name("submit_sweep")
-        .description("Run one strategy over a grid of parameter settings on an instrument or ready dataset and "
+        .name(validationOnly ? "validate_sweep" : "submit_sweep")
+        .description(validationOnly
+            ? "Check a parameter sweep's grid, run count, shards and invalid offsets before submitting it. "
+                + "Compilation and dataset preparation may still be needed. No sweep is queued. "
+                + "Use attachContext to validate the notice data that the strategy would read in onAttach."
+            : "Run one strategy over a grid of parameter settings on an instrument or ready dataset and "
             + "window, scored and ranked against a single objective. Use this rather than calling "
             + "submit_backtest in a loop: the platform schedules the whole grid as one job and "
             + "computes the ranking, the plateau scores, the deflated Sharpe per row and the "
@@ -1160,8 +1168,7 @@ public final class McpTools {
             + "what runs and the shape of the answer (see get_sweep_status). "
             + "Returns the sweep id: poll it with get_sweep_status, stop it with cancel_sweep, and "
             + "ask which parameter mattered with get_sweep_sensitivity. Those three only answer for "
-            + "sweeps submitted in this session. Set storeSignals only for selected sweeps that need "
-            + "emitted signals: it is disabled by default and retained signals consume storage quota. "
+            + "sweeps submitted in this session. Use validate_sweep to check size and offsets first. "
             + "Set attachContext to give a strategy that reads notice data in onAttach the data a "
             + "notice would deliver live; the whole sweep reads one set of entries. "
             + "Set cadence to run every trial at a bar width other than the default; the response "
@@ -1204,7 +1211,7 @@ public final class McpTools {
                         + "the fold's unseen tail; optional \"inSamplePct\" (10..90) sets the split. "
                         + "folds must be at least 2. The answer is then one row per fold rather than "
                         + "a ranked grid."),
-                "storeSignals", prop("boolean", "Optional, false by default. Retain emitted signals for every trial; consumes storage quota"),
+                "storeSignals", prop("boolean", "Compatibility field. The sweep does not retain emitted signals"),
                 "offset", prop("string", "Attach after this duration or at this ISO-8601 date-time"),
                 "attachDelay", prop("string", "Additional attach delay, such as 5s"),
                 "offsets", Map.of("type", "array", "items", Map.of("type", "string"),
@@ -1237,7 +1244,7 @@ public final class McpTools {
               }
               builder.offsets(offsets);
             }
-            Map<String, String> attachContext = parseAttachContext(args.get("attachContext"));
+            Map<String, Object> attachContext = objectMap(args.get("attachContext"), "attachContext");
             if (attachContext != null) builder.attachContext(attachContext);
             String cadence = optionalCadence(args);
             if (cadence != null) builder.cadence(cadence);
@@ -1256,7 +1263,15 @@ public final class McpTools {
             EquityCurveRequest equityCurve = parseSweepCurve(args.get("equityCurve"));
             if (equityCurve != null) builder.equityCurve(equityCurve);
 
-            ExecuteSweepAccepted accepted = service.submitSweep(builder.build());
+            SweepRequest parsed = builder.build();
+            if (validationOnly) {
+              var validation = service.validateSweep(parsed);
+              return text("Sweep validated. Runs: " + validation.getTotalRuns()
+                  + "\nGrid size: " + validation.getGridSize() + "\nShards: " + validation.getShards()
+                  + "\nOut-of-range offsets: " + validation.getOutOfRange().stream()
+                      .map(offsetIssue -> offsetIssue.getOffset() + ": " + offsetIssue.getReason()).toList());
+            }
+            ExecuteSweepAccepted accepted = service.submitSweep(parsed);
             String effectiveCadence = service.getSweepCadence(accepted.getSweepId()).orElse(null);
             return text(formatAccepted(accepted, effectiveCadence));
           } catch (IllegalArgumentException | NullPointerException e) {
@@ -1414,6 +1429,9 @@ public final class McpTools {
       if (p.getFailedShards() != null && p.getFailedShards() > 0) {
         sb.append(", failed shards ").append(p.getFailedShards());
       }
+      if (p.getCompleted() != null) sb.append(", completed ").append(p.getCompleted());
+      if (p.getFailed() != null) sb.append(", failed ").append(p.getFailed());
+      if (p.getCancelled() != null) sb.append(", cancelled ").append(p.getCancelled());
       if (p.getEtaSeconds() != null) sb.append(", eta ").append(p.getEtaSeconds()).append("s");
       sb.append('\n');
     }
@@ -1984,6 +2002,11 @@ public final class McpTools {
           .append(" datasets ended, ").append(p.getRunsDone()).append('/').append(p.getRuns())
           .append(" runs\n");
     }
+    if (p != null && p.getRunsCompleted() != null) {
+      sb.append("Run outcomes: completed ").append(p.getRunsCompleted())
+          .append(", failed ").append(p.getRunsFailed())
+          .append(", cancelled ").append(p.getRunsCancelled()).append('\n');
+    }
     if (status == ExecuteSweepGroupResult.StatusEnum.RUNNING) {
       sb.append("Still running: the leaderboard counts only the datasets whose sweep has ended, so it "
           + "is partial and its order can change.\n");
@@ -2307,9 +2330,28 @@ public final class McpTools {
             + "Maximum CEX history days: " + valueOrUnknown(account.getMaxCexHistoryDays()) + "\n"
             + "Maximum CEX import instruments per market per month: "
             + valueOrUnknown(account.getMaxCexImportInstrumentsPerMonth()) + "\n"
-            + "Shared storage max bytes: " + account.getMaxTotalStorageBytes());
+            + "Shared storage max bytes: " + account.getMaxTotalStorageBytes() + "\n"
+            + "Live runs max: " + valueOrUnknown(account.getMaxLiveRuns()) + "\n"
+            + "Detached runs max: " + valueOrUnknown(account.getMaxDetachedRuns()) + "\n"
+            + "Sandbox minimum minutes: " + valueOrUnknown(account.getSandboxMinMinutes()) + "\n"
+            + "DEX pools max: " + valueOrUnknown(account.getMaxDexPools()) + "\n"
+            + "Live instrument wildcard: " + valueOrUnknown(account.getLiveInstrumentWildcard()));
       } catch (Exception e) {
         return error("Failed to read account limits: " + e.getMessage());
+      }
+    });
+  }
+
+  private static SyncToolSpecification getPlans(BacktestingService service) {
+    Tool tool = Tool.builder().name("get_plans")
+        .description("Read the platform's public plan catalogue and compare hard limits.")
+        .inputSchema(emptySchema()).build();
+    return new SyncToolSpecification(tool, (exchange, request) -> {
+      try {
+        return text(service.getPlans().getPlans().stream().map(Object::toString)
+            .collect(Collectors.joining("\n")));
+      } catch (Exception e) {
+        return error("Failed to read plans: " + e.getMessage());
       }
     });
   }
@@ -2332,7 +2374,7 @@ public final class McpTools {
                 + usage.getCexImportMonth() + ": " + (usage.getCexImportInstruments() == null
                     ? List.<CexImportInstrumentUsage>of() : usage.getCexImportInstruments()).stream()
                     .map(item -> item.getExchange() + "/" + item.getSegment() + "=" + item.getUsed())
-                    .collect(java.util.stream.Collectors.joining(", "))));
+                    .collect(Collectors.joining(", "))));
       } catch (Exception e) {
         return error("Failed to read account usage: " + e.getMessage());
       }
@@ -2917,6 +2959,7 @@ public final class McpTools {
         + "\nRelay: " + run.getRelay() + "\nParams version: " + run.getParamsVersion();
     if (run.getWarmFrom() != null) result += "\nWarm from: " + run.getWarmFrom() + " seconds";
     if (run.getSandboxMinutes() != null) result += "\nSandbox minutes: " + run.getSandboxMinutes();
+    if (run.getFeed() != null) result += "\nFeed: " + run.getFeed();
     if (run.getStreamUrl() != null) result += "\nstreamUrl=" + run.getStreamUrl();
     return result + (run.getReason() == null ? "" : "\nReason: " + run.getReason());
   }
@@ -2929,6 +2972,7 @@ public final class McpTools {
         + "\nupdatedAtMs=" + run.getUpdatedAtMs();
     if (run.getWarmFrom() != null) result += "\nWarm from: " + run.getWarmFrom() + " seconds";
     if (run.getSandboxMinutes() != null) result += "\nSandbox minutes: " + run.getSandboxMinutes();
+    if (run.getFeed() != null) result += "\nFeed: " + run.getFeed();
     if (run.getAttachments() != null && !run.getAttachments().isEmpty()) {
       result += "\nAttachments:";
       for (LiveAttachment attachment : run.getAttachments()) {
@@ -3051,29 +3095,11 @@ public final class McpTools {
    * @param scope what the one map belongs to, worded for the description: the run, or the sweep
    */
   private static Map<String, Object> attachContextProp(String scope) {
-    return prop("object",
-        "Optional flat object of text to text: the data a notice would deliver if the strategy "
-            + "attached live. The strategy reads it in onAttach through getData, hasData, "
-            + "getDataCount and getDataKey. At most 32 entries; keys are lower case such as "
-            + "risk.score, up to 64 characters; values are 1 to 256 characters, so send a number "
-            + "as text, for example \"72\". The platform refuses an entry outside these limits. "
-            + "It is part of " + scope + ": the same request with other entries is another one. "
-            + "Not valid on a sweep group.");
-  }
-
-  /** The notice data of a run, or {@code null} when none was given. */
-  private static Map<String, String> parseAttachContext(Object raw) {
-    Map<String, Object> values = objectMap(raw, "attachContext");
-    if (values == null) return null;
-    Map<String, String> context = new LinkedHashMap<>();
-    values.forEach((key, value) -> {
-      if (!(value instanceof String text)) {
-        throw new IllegalArgumentException(
-            "attachContext values must be strings; send a number as text, for example \"72\"");
-      }
-      context.put(key, text);
-    });
-    return context;
+    return Map.of("type", "object", "maxProperties", 32,
+        "additionalProperties", Map.of("type", List.of("string", "number", "boolean")),
+        "description", "Optional flat notice data. Keys retain their case (risk.score, delaySec). "
+            + "The strategy reads the values as text through onAttach. These values are part of "
+            + scope + "'s identity. Unavailable for sweep groups.");
   }
 
   /**

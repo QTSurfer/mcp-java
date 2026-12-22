@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.33.0] — 2026-12-22
+
+### Added ✨
+
+- `get_plans` lists public plan limits. `get_account` also reports live and detached run
+  limits, the sandbox minimum, DEX pools and wildcard availability.
+- `validate_sweep` checks the same inputs as `submit_sweep` and reports the grid size, shard
+  count and invalid offsets before queuing work. Sweep and sweep-group status show run outcomes.
+- Live run details report the feed and warnings. Backtest and sweep attach context accepts
+  text, numbers and booleans. Strategies read their text equivalents.
+
+### Changed 🔄
+
+- Adopt OpenAPI 0.128.104 through SDK Java 0.47.0.
+
 ## [0.32.0] — 2026-12-19
 
 ### Added ✨

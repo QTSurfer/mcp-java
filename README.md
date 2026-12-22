@@ -197,11 +197,12 @@ MCP transport: stdio (stdin/stdout JSON-RPC 2.0)
 | `download_tickers` / `download_klines` | Stream one recent UTC-hour segment into a guarded local file; return path, byte count and timestamp/provisional metadata |
 | `submit_backtest` | Compile a Java strategy and submit a backtesting run against an instrument or ready dataset, optionally at a chosen `cadence` or with `attachContext` notice data; returns a job ID and the cadence in effect |
 | `compile_strategy` | Register source and report declared properties plus required plan capabilities, such as `indicators.pro` |
-| `storeSignals` | Optional on selected `submit_backtest` or `submit_sweep` calls; disabled by default because retained signals consume storage quota |
+| `storeSignals` | Optional on `submit_backtest`; disabled by default because retained signals consume storage quota. Sweeps ignore this flag |
 | `get_job_status` | Status and full execution metrics for a job — this session's, or any job on the platform given its `exchangeId`; failed states may include `retryable` |
 | `get_equity_curve` | Equity curve of a completed run as compact JSON, downsampled to a point budget |
 | `list_jobs` | List jobs from the current session, optionally filtered by status |
 | `submit_sweep` | Run one strategy across a parameter grid on an instrument or ready dataset, optionally walk-forward validated, at a chosen `cadence` or with `attachContext` notice data; returns a sweep ID and the cadence in effect |
+| `validate_sweep` | Check grid size, shard count and out-of-range offsets before queuing a sweep |
 | `get_sweep_status` | Progress and a capped leaderboard for a sweep, optionally at a selected attach offset |
 | `get_sweep_run_equity_curve` | Bounded normalized equity curve for one retained sweep trial |
 | `cancel_sweep` | Stop a running sweep between parameter vectors; the SDK waits for `progress.pendingShards` to reach `0` so rows already in flight are preserved |
@@ -511,7 +512,7 @@ seed and the same objective, over the whole span of its current version, and eve
 is scored across all of them. Name the datasets with `collectionId` (optionally with
 `excludeDatasetIds`) or with `datasetIds`, at least two; the selection is frozen when the platform
 accepts the group. A group has no `exchangeId`, `instrument`, `from` or `to`, and takes no
-`offsets`, `walkForward`, `storeSignals`, `attachContext` or `cadence`: submit a sweep of one dataset for those.
+`offsets`, `walkForward`, `attachContext` or `cadence`: submit a sweep of one dataset for those. Sweeps do not retain emitted signals.
 
 `get_sweep_group_status` reads the group while it runs and after:
 
@@ -533,14 +534,15 @@ Like sweeps, groups are only readable and cancellable in the session that submit
 
 ### Notice data for a run
 
-A strategy that attaches live can read the data a notice carries. `submit_backtest` and
-`submit_sweep` take the same data as `attachContext`, a flat object of text to text, which the
-strategy reads in `onAttach` through `getData`, `hasData`, `getDataCount` and `getDataKey`. Send a
-number as text, for example `"72"`. The platform allows up to 32 entries, with lower-case keys such
-as `risk.score` of at most 64 characters and values of 1 to 256 characters, and answers `400` for an
-entry outside those limits. It is part of the run: the same request with other entries is another
-run. A sweep gives one object to every vector, offset and walk-forward fold, and it cannot be a grid
-axis.
+A strategy that attaches live can read the data a notice carries. `submit_backtest`,
+`submit_sweep` and `validate_sweep` accept it as `attachContext`, a flat object of text,
+numbers or booleans. The strategy reads all values as text through `onAttach`.
+The platform permits up to 32 entries with keys such as `risk.score` or `delaySec`; key case is
+preserved. Text values take 1 to 256 characters. An invalid entry returns HTTP 400.
+
+Use `validate_sweep` to check the grid size, shard count and all out-of-range offsets.
+Validation does not queue a sweep. Submission checks remaining capacity separately.
+Use `get_plans` to compare public plan limits and `get_account` for the current tier.
 
 ### Example session
 

@@ -17,6 +17,8 @@ import com.qtsurfer.api.client.model.InstrumentDetail;
 import com.qtsurfer.api.client.model.StrategySummary;
 import com.qtsurfer.api.client.model.StrategyState;
 import com.qtsurfer.api.client.model.Account;
+import com.qtsurfer.api.client.model.PlanList;
+import com.qtsurfer.api.client.model.SweepValidation;
 import com.qtsurfer.api.client.model.AccountUsage;
 import com.qtsurfer.api.client.model.LiveListResponse;
 import com.qtsurfer.api.client.model.AttachLiveSourceRequest;
@@ -260,6 +262,16 @@ public interface BacktestingService {
    * @throws RuntimeException on backend error
    */
   ExecuteSweepAccepted submitSweep(SweepRequest request);
+
+  /** Validate a sweep's grid and offsets without submitting it. */
+  default SweepValidation validateSweep(SweepRequest request) {
+    throw new UnsupportedOperationException("Sweep validation is unavailable");
+  }
+
+  /** Read the platform's public plan limits. */
+  default PlanList getPlans() {
+    throw new UnsupportedOperationException("Plan listing is unavailable");
+  }
 
   /**
    * The cadence every trial of a sweep submitted in this session reads, as the platform reported

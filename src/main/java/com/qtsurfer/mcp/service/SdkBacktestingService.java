@@ -32,6 +32,8 @@ import com.qtsurfer.api.client.model.ResultMap;
 import com.qtsurfer.api.client.model.StrategySummary;
 import com.qtsurfer.api.client.model.StrategyState;
 import com.qtsurfer.api.client.model.Account;
+import com.qtsurfer.api.client.model.PlanList;
+import com.qtsurfer.api.client.model.SweepValidation;
 import com.qtsurfer.api.client.model.AccountUsage;
 import com.qtsurfer.api.client.model.LiveListResponse;
 import com.qtsurfer.api.client.model.AttachLiveSourceRequest;
@@ -141,6 +143,16 @@ public class SdkBacktestingService implements BacktestingService {
   private final Map<String, SessionJob> jobs = new ConcurrentHashMap<>();
   private final Map<String, SessionSweep> sweeps = new ConcurrentHashMap<>();
   private final Map<String, SweepGroup> sweepGroups = new ConcurrentHashMap<>();
+
+  @Override
+  public SweepValidation validateSweep(SweepRequest request) {
+    return qts.validateSweep(request, SweepOptions.defaults()).join();
+  }
+
+  @Override
+  public PlanList getPlans() {
+    return qts.getPlans();
+  }
 
   @Override
   public Account getAccount() {

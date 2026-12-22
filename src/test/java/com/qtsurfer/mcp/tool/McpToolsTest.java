@@ -75,8 +75,17 @@ class McpToolsTest {
   // ---- tool registration --------------------------------------------------
 
   @Test
-  void registersExactlyFiftyNineTools() {
-    assertThat(tools).hasSize(59);
+  void listsPublicPlansAndValidatesSweep() {
+    assertThat(callText(tools, "get_plans", Map.of())).contains("free");
+    assertThat(callText(tools, "validate_sweep", Map.of(
+        "strategyCode", STRATEGY, "datasetId", "ds_1", "from", "2026-08-01",
+        "to", "2026-08-02", "params", Map.of("multiplier", Map.of("values", List.of(2, 3))))))
+        .contains("Sweep validated", "Runs: 2", "Grid size: 2");
+  }
+
+  @Test
+  void registersExactlySixtyOneTools() {
+    assertThat(tools).hasSize(61);
   }
 
   @Test
@@ -88,10 +97,10 @@ class McpToolsTest {
         "finalize_dataset_upload", "delete_dataset", "list_exchanges", "get_exchange_listings", "list_instruments", "list_pools", "download_tickers",
         "download_klines", "submit_backtest",
         "get_job_status", "cancel_backtest", "get_equity_curve", "list_jobs",
-        "submit_sweep", "get_sweep_status", "get_sweep_run_equity_curve", "cancel_sweep", "get_sweep_sensitivity",
+        "submit_sweep", "validate_sweep", "get_sweep_status", "get_sweep_run_equity_curve", "cancel_sweep", "get_sweep_sensitivity",
         "submit_sweep_group", "get_sweep_group_status", "cancel_sweep_group",
         "list_strategies", "validate_strategy", "get_strategy", "delete_strategy", "get_strategy_code",
-        "get_account", "get_account_usage", "start_live", "attach_live_source", "detach_live_source", "get_live", "get_live_run", "get_live_run_deliveries", "get_live_run_instruments", "get_live_run_trades", "stop_live", "rotate_live_stream", "revoke_live_stream", "list_live",
+        "get_account", "get_plans", "get_account_usage", "start_live", "attach_live_source", "detach_live_source", "get_live", "get_live_run", "get_live_run_deliveries", "get_live_run_instruments", "get_live_run_trades", "stop_live", "rotate_live_stream", "revoke_live_stream", "list_live",
         "list_public_live", "update_live", "update_live_params", "send_live_command", "get_live_signals");
   }
 
@@ -391,7 +400,7 @@ class McpToolsTest {
             "winRate is absent, not zero", "profitRatio is absent", "no entry lost");
     assertThat(tool("cancel_sweep_group").tool().description())
         .contains("submitted in this session", "CANCELLED at once", "get_sweep_group_status");
-    for (String name : List.of("submit_backtest", "submit_sweep")) {
+    for (String name : List.of("submit_backtest", "submit_sweep", "validate_sweep")) {
       assertThat(tool(name).tool().description()).as(name).contains("attachContext", "onAttach");
     }
   }
@@ -841,7 +850,7 @@ class McpToolsTest {
   }
 
   @Test
-  void attachContextIsFlatTextToTextAndNothingIsSubmittedOtherwise() {
+  void attachContextAcceptsScalarsAndRejectsOtherValues() {
     RecordingStub stub = new RecordingStub();
     var server = McpTools.build(stub, "https://api.qtsurfer.net/v1");
     Map<String, Object> backtest = new LinkedHashMap<>(Map.of("strategyCode", STRATEGY,
@@ -852,30 +861,37 @@ class McpToolsTest {
     Map<String, Object> nullValue = new HashMap<>();
     nullValue.put("risk.score", null);
 
-    for (Object bad : List.<Object>of(Map.of("risk.score", 72), nullValue)) {
+    for (Object bad : List.<Object>of(Map.of("risk.score", List.of(72)), nullValue)) {
       backtest.put("attachContext", bad);
       sweep.put("attachContext", bad);
       assertThat(callText(server, "submit_backtest", backtest))
-          .contains("attachContext values must be strings", "send a number as text");
+          .contains("attachContext values must be text, numbers, or booleans");
       assertThat(callText(server, "submit_sweep", sweep))
-          .contains("attachContext values must be strings", "send a number as text");
+          .contains("attachContext values must be text, numbers, or booleans");
     }
     backtest.put("attachContext", "72");
     assertThat(callText(server, "submit_backtest", backtest)).contains("attachContext must be an object");
     assertThat(stub.backtest).as("nothing was submitted").isNull();
     assertThat(stub.sweep).as("nothing was submitted").isNull();
+
+    sweep.put("attachContext", Map.of("delaySec", 1.50, "enabled", true));
+    callText(server, "submit_sweep", sweep);
+    assertThat(stub.sweep.attachContext()).containsEntry("delaySec", "1.5").containsEntry("enabled", "true");
+
   }
 
   @Test
   void attachContextIsAnOptionalObjectOnTheBacktestAndSweepTools() {
-    for (String name : List.of("submit_backtest", "submit_sweep")) {
+    for (String name : List.of("submit_backtest", "submit_sweep", "validate_sweep")) {
       var schema = tool(name).tool().inputSchema();
       assertThat(schema.properties()).as(name).containsKey("attachContext");
       assertThat(schema.required()).as(name).doesNotContain("attachContext");
       Map<?, ?> property = (Map<?, ?>) schema.properties().get("attachContext");
       assertThat(property.get("type")).as(name).isEqualTo("object");
-      assertThat((String) property.get("description")).as(name)
-          .contains("onAttach", "text to text", "32 entries", "send a number as text", "Not valid on a sweep group");
+      assertThat(property.get("maxProperties")).as(name).isEqualTo(32);
+      assertThat(property.get("additionalProperties")).as(name)
+          .isEqualTo(Map.of("type", List.of("string", "number", "boolean")));
+      assertThat((String) property.get("description")).as(name).contains("onAttach", "retain their case");
     }
   }
 

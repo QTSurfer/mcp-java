@@ -25,6 +25,9 @@ import com.qtsurfer.api.client.model.SweepRunRow;
 import com.qtsurfer.api.client.model.StrategySummary;
 import com.qtsurfer.api.client.model.StrategyState;
 import com.qtsurfer.api.client.model.Account;
+import com.qtsurfer.api.client.model.Plan;
+import com.qtsurfer.api.client.model.PlanList;
+import com.qtsurfer.api.client.model.SweepValidation;
 import com.qtsurfer.api.client.model.AccountUsage;
 import com.qtsurfer.api.client.model.LiveListResponse;
 import com.qtsurfer.api.client.model.AttachLiveSourceRequest;
@@ -123,6 +126,20 @@ public class BacktestingServiceStub implements BacktestingService {
 
   /** @return the last typed import submitted to this stub */
   public DatasetImportRequest getLastDatasetImportRequest() { return lastDatasetImportRequest; }
+
+  @Override
+  public SweepValidation validateSweep(SweepRequest request) {
+    var grid = enumerate(request.params());
+    int gridSize = grid.values().stream().mapToInt(List::size).reduce(1, (a, b) -> a * b);
+    int offsets = request.offsets() == null ? 1 : request.offsets().size();
+    return new SweepValidation().gridSize(gridSize).shards(1).totalRuns(gridSize * offsets)
+        .offsets(request.offsets());
+  }
+
+  @Override
+  public PlanList getPlans() {
+    return new PlanList().plans(List.of(new Plan().id("free").maxSweepCartesian(100)));
+  }
 
   @Override
   public Account getAccount() {
