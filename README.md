@@ -646,21 +646,21 @@ git clone https://github.com/QTSurfer/mcp-java.git
 cd mcp-java
 
 # Fat JAR
-mvn package -DskipTests          # → target/mcp-java-<version>-all.jar (runnable);
+./mvnw package -DskipTests          # → target/mcp-java-<version>-all.jar (runnable);
                                  #   target/mcp-java-<version>.jar is the thin library jar
 
 # Unit + integration tests
-mvn verify
+./mvnw verify
 
 # Native binary (requires GraalVM 21+)
-mvn -Pnative -DskipTests package native:compile-no-fork   # → target/qtsurfer-mcp
+./mvnw -Pnative -DskipTests package native:compile-no-fork   # → target/qtsurfer-mcp
 
 # Native via Docker (Linux x86_64, no local GraalVM needed)
 docker build --platform linux/amd64 -f Dockerfile.native -t qtsurfer/mcp-native .
 docker cp $(docker create qtsurfer/mcp-native):/app/qtsurfer-mcp ./qtsurfer-mcp
 ```
 
-Requires JDK 21+ (GraalVM for native) and Maven 3.8+.
+Requires JDK 21+ (GraalVM for native). The wrapper installs the pinned Maven version. Use `mvnw.cmd` on Windows.
 
 ## Use as a library
 
