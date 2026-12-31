@@ -1,5 +1,9 @@
 package com.qtsurfer.mcp.service;
 
+import com.qtsurfer.api.client.model.BacktestList;
+import com.qtsurfer.api.client.model.SweepGroupValidation;
+import com.qtsurfer.api.client.model.LivePaper;
+import com.qtsurfer.api.sdk.BacktestHistoryQuery;
 import com.qtsurfer.api.client.model.ExchangeListingPage;
 import com.qtsurfer.api.sdk.MarketListingsQuery;
 import com.qtsurfer.api.client.model.Collection;
@@ -297,6 +301,21 @@ public interface BacktestingService {
    */
   Optional<ExecuteSweepResult> getSweepStatus(String sweepId);
 
+  /** Read retained execution history for the authenticated account. */
+  default BacktestList getBacktests(BacktestHistoryQuery query) {
+    throw new UnsupportedOperationException("Backtest history is unavailable");
+  }
+
+  /** Return a paper run's current account snapshot. */
+  default LivePaper getLiveRunPaper(String runId) {
+    throw new UnsupportedOperationException("Paper snapshots are unavailable");
+  }
+
+  /** Read the leaderboard using an optional attach offset and composite rank. */
+  default Optional<ExecuteSweepResult> getSweepStatus(String sweepId, String offset, String rank) {
+    return offset == null ? getSweepStatus(sweepId) : getSweepStatus(sweepId, offset);
+  }
+
   /** Read the leaderboard at a selected attach offset. */
   default Optional<ExecuteSweepResult> getSweepStatus(String sweepId, String offset) {
     return getSweepStatus(sweepId);
@@ -344,6 +363,12 @@ public interface BacktestingService {
 
   // ---- sweep groups ----------------------------------------------------------
 
+  /** Check resolved datasets, grid and offsets without submitting the group. */
+  default SweepGroupValidation validateSweepGroup(SweepGroupRequest request) {
+    throw new UnsupportedOperationException("Sweep group validation is unavailable");
+  }
+
+
   /**
    * Compile the strategy and submit one parameter sweep over several of the caller's own
    * datasets, named as a collection (less some of its datasets) or as a list. Blocks until the
@@ -386,6 +411,18 @@ public interface BacktestingService {
    */
   default Optional<ExecuteSweepGroupResult> getSweepGroupStatus(String groupId, SweepGroupRank rank) {
     throw new UnsupportedOperationException("Sweep groups are unavailable");
+  }
+
+  /**
+   * Re-read the group's leaderboard with composite ranking and an optional selected offset.
+   *
+   * @param groupId group identifier
+   * @param rank comma-separated rank metrics, or null for platform default
+   * @param offset attach point to select, or null for the full group
+   * @return empty when the group is unknown to this session
+   */
+  default Optional<ExecuteSweepGroupResult> getSweepGroupStatus(String groupId, String rank, String offset) {
+    return getSweepGroupStatus(groupId, null);
   }
 
   /**

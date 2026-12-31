@@ -201,14 +201,16 @@ MCP transport: stdio (stdin/stdout JSON-RPC 2.0)
 | `get_job_status` | Status and full execution metrics for a job — this session's, or any job on the platform given its `exchangeId`; failed states may include `retryable` |
 | `get_equity_curve` | Equity curve of a completed run as compact JSON, downsampled to a point budget |
 | `list_jobs` | List jobs from the current session, optionally filtered by status |
+| `list_backtests` | Read retained backtests, sweeps and groups with filters, result links and cursor paging |
 | `submit_sweep` | Run one strategy across a parameter grid on an instrument or ready dataset, optionally walk-forward validated, at a chosen `cadence` or with `attachContext` notice data; returns a sweep ID and the cadence in effect |
 | `validate_sweep` | Check grid size, shard count and out-of-range offsets before queuing a sweep |
-| `get_sweep_status` | Progress and a capped leaderboard for a sweep, optionally at a selected attach offset |
+| `get_sweep_status` | Progress and a capped leaderboard for a sweep, optionally at a selected attach offset or in composite rank order |
 | `get_sweep_run_equity_curve` | Bounded normalized equity curve for one retained sweep trial |
 | `cancel_sweep` | Stop a running sweep between parameter vectors; the SDK waits for `progress.pendingShards` to reach `0` so rows already in flight are preserved |
 | `get_sweep_sensitivity` | Which parameter mattered: marginals per axis, or one named interaction surface |
 | `submit_sweep_group` | Run one strategy across a parameter grid on several of your own datasets, named as a collection (less some of its datasets) or as a list of at least two, and rank each vector across all of them; returns a group ID |
-| `get_sweep_group_status` | Progress, failed datasets and a capped leaderboard for a group, in `winRate`, `profitRatio` or `total` order; every `byDataset` cell says whether the vector entered that dataset |
+| `validate_sweep_group` | Check the selected datasets, grid size, runs and out-of-range offsets before queuing a group |
+| `get_sweep_group_status` | Progress, failed datasets and a capped leaderboard, with optional composite rank and a selected attach offset |
 | `cancel_sweep_group` | Stop a running group and the sweep of every dataset in it; the datasets that had already finished stay in the leaderboard |
 | `list_strategies` | List every strategy registered under this account; optionally include deleted entries |
 | `delete_strategy` | Release a registered strategy |
@@ -217,6 +219,7 @@ MCP transport: stdio (stdin/stdout JSON-RPC 2.0)
 | `start_live` / `get_live` / `stop_live` | Start a strategy's live run with a source or in `WAITING`, inspect its state, and request it to stop |
 | `attach_live_source` / `detach_live_source` | Add or remove a source while a run stays live; the acceptance is asynchronous and `get_live_run` reports attachment states |
 | `get_live_run` | Inspect an owned run with attachment transitions, or check its ETag for changes |
+| `get_live_run_paper` | Read account snapshots, open and lost positions, and instruments without quote funding |
 | `get_live_run_deliveries` | Page through a run's subscription deliveries, with optional status filters |
 | `get_live_run_instruments` | Page through active and previously read instruments, including their latest attachment and paper metrics |
 | `get_live_run_trades` | Page through newest-first closed paper trades, with optional instrument filters |
@@ -512,7 +515,13 @@ seed and the same objective, over the whole span of its current version, and eve
 is scored across all of them. Name the datasets with `collectionId` (optionally with
 `excludeDatasetIds`) or with `datasetIds`, at least two; the selection is frozen when the platform
 accepts the group. A group has no `exchangeId`, `instrument`, `from` or `to`, and takes no
-`offsets`, `walkForward`, `attachContext` or `cadence`: submit a sweep of one dataset for those. Sweeps do not retain emitted signals.
+`walkForward`, `attachContext` or `cadence`: submit a sweep of one dataset for those. Sweeps do not retain emitted signals.
+
+Pass `offsets` with 2 to 16 attach points to run every vector at each point on each dataset.
+Check the request first with `validate_sweep_group`, which returns out-of-range dataset/offset
+pairs without queuing a group. Pass `baseConfig.initialFunding` as a number or as an object keyed
+by quote currency, and `baseConfig.entryPct` to size each entry. Backtest and sweep submissions also
+accept these settings. For live paper trading, use `start_live` with the same fields under `paper`.
 
 `get_sweep_group_status` reads the group while it runs and after:
 
@@ -528,7 +537,8 @@ accepts the group. A group has no `exchangeId`, `instrument`, `from` or `to`, an
   not a gain or a loss of the vector. `pnl` is in the currency of each dataset's instrument; only
   `pnlPct` adds up across datasets.
 - `rank` picks the order, `winRate` (the default), `profitRatio` or `total`, without running
-  anything again.
+  anything again. List several metrics in priority order, for example `profitRatio,winRate`.
+  Pass `offset` to read one attach point of a multi-offset group.
 
 Like sweeps, groups are only readable and cancellable in the session that submitted them.
 

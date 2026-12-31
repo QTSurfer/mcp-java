@@ -301,7 +301,7 @@ class BacktestingServiceStubTest {
     var result = stub.getSweepGroupStatus(groupId).orElseThrow();
 
     assertThat(result.getStatus().getValue()).isEqualTo("COMPLETED");
-    assertThat(result.getRank().getValue()).isEqualTo("winRate");
+    assertThat(result.getRank()).isEqualTo("winRate");
     assertThat(result.getLeaderboard()).hasSize(25);
     assertThat(result.getLeaderboardSize()).isEqualTo(40);
     assertThat(result.getTruncated()).isTrue();
@@ -323,7 +323,7 @@ class BacktestingServiceStubTest {
   void sweepGroupCanBeReadInAnotherOrderAndCancelledOnce() {
     String groupId = stub.submitSweepGroup(groupRequest("ds_a", "ds_b")).getGroupId();
 
-    assertThat(stub.getSweepGroupStatus(groupId, SweepGroupRank.TOTAL).orElseThrow().getRank().getValue())
+    assertThat(stub.getSweepGroupStatus(groupId, SweepGroupRank.TOTAL).orElseThrow().getRank())
         .isEqualTo("total");
     assertThat(stub.cancelSweepGroup(groupId)).isTrue();
     assertThat(stub.cancelSweepGroup(groupId)).isFalse();

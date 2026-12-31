@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.34.0] — 2026-12-31
+
+### Added
+
+- `list_backtests` reads retained execution history with filters and cursor paging.
+- `validate_sweep_group` checks datasets and offsets before a group is queued. Group tools
+  support multiple offsets and composite ranks, and sweep status supports composite ranks.
+- Set simulation funding per quote currency and size entries with `entryPct`. The
+  `get_live_run_paper` tool reads live paper accounts, lost positions and unfunded instruments.
+
+### Changed
+
+- Adopt OpenAPI 0.128.108 through SDK Java 0.48.0.
+
 ## [0.33.0] — 2026-12-22
 
 ### Added ✨

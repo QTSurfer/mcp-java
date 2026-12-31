@@ -155,7 +155,6 @@ class ReflectConfigTest {
       MODEL + "CancelSweepGroup200Response",
       MODEL + "CancelSweepGroup200Response$StatusEnum",
       MODEL + "CompileStrategy200Response",
-      MODEL + "DataSourceType",
       MODEL + "Dataset",
       // get_dataset and move_dataset: the client deserializes the dataset with its self link,
       // though the service returns a DatasetSummary.

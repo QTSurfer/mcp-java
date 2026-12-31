@@ -1,5 +1,10 @@
 package com.qtsurfer.mcp.service;
 
+import com.qtsurfer.api.client.model.BacktestList;
+import com.qtsurfer.api.client.model.SweepGroupValidation;
+import com.qtsurfer.api.client.model.SweepGroupValidationDatasetsInner;
+import com.qtsurfer.api.client.model.LivePaper;
+import com.qtsurfer.api.sdk.BacktestHistoryQuery;
 import com.qtsurfer.api.client.model.Collection;
 import com.qtsurfer.api.client.model.CollectionCreateRequest;
 import com.qtsurfer.api.client.model.CollectionUpdateRequest;
@@ -737,6 +742,30 @@ public class BacktestingServiceStub implements BacktestingService {
   // ---- sweep groups ---------------------------------------------------------
 
   @Override
+  public BacktestList getBacktests(BacktestHistoryQuery query) {
+    return new BacktestList().backtests(List.of());
+  }
+
+  @Override
+  public LivePaper getLiveRunPaper(String runId) {
+    return new LivePaper();
+  }
+
+  @Override
+  public SweepGroupValidation validateSweepGroup(SweepGroupRequest request) {
+    var offsets = request.offsets() == null ? List.<String>of() : request.offsets();
+    var datasets = groupDatasets(request).stream().map(dataset ->
+        new SweepGroupValidationDatasetsInner().datasetId(dataset.getDatasetId())
+            .name(dataset.getName()).versionId(dataset.getVersionId()).instrument(dataset.getInstrument())
+            .from(dataset.getFrom()).to(dataset.getTo())).toList();
+    int gridSize = enumerate(request.params()).values().stream().mapToInt(List::size)
+        .reduce(1, (a, b) -> a * b);
+    return new SweepGroupValidation().gridSize(gridSize)
+        .totalRuns((long) gridSize * datasets.size() * Math.max(1, offsets.size()))
+        .datasets(datasets).offsets(offsets).outOfRange(List.of());
+  }
+
+  @Override
   public ExecuteSweepGroupAccepted submitSweepGroup(SweepGroupRequest request) {
     if (request.strategy().isBlank()) {
       throw new IllegalArgumentException("strategyCode is required");
@@ -749,9 +778,10 @@ public class BacktestingServiceStub implements BacktestingService {
     String groupId = "sg-" + UUID.randomUUID().toString().substring(0, 8);
     Map<String, List<Object>> grid = enumerate(request.params());
     int gridSize = grid.values().stream().mapToInt(List::size).reduce(1, (a, b) -> a * b);
-    int totalRuns = gridSize * frozen.size();
+    var offsets = request.offsets() == null ? List.<String>of() : request.offsets();
+    int totalRuns = gridSize * frozen.size() * Math.max(1, offsets.size());
 
-    sweepGroups.put(groupId, syntheticGroupResult(groupId, frozen, grid, gridSize, totalRuns));
+    sweepGroups.put(groupId, syntheticGroupResult(groupId, frozen, grid, gridSize, totalRuns).offsets(offsets));
     return new ExecuteSweepGroupAccepted()
         .groupId(groupId)
         .queued(true)
@@ -760,15 +790,22 @@ public class BacktestingServiceStub implements BacktestingService {
         .totalRuns(totalRuns)
         .seed(request.seed() != null ? request.seed() : 42L)
         .offset(request.offset())
+        .offsets(offsets)
         .attachDelay(request.attachDelay());
   }
 
   @Override
   public Optional<ExecuteSweepGroupResult> getSweepGroupStatus(String groupId, SweepGroupRank rank) {
+    return getSweepGroupStatus(groupId, rank == null ? null : rank.wire(), null);
+  }
+
+  @Override
+  public Optional<ExecuteSweepGroupResult> getSweepGroupStatus(String groupId, String rank, String offset) {
     ExecuteSweepGroupResult result = sweepGroups.get(groupId);
+    if (result != null && offset != null) result.setOffset(offset);
     if (result != null && rank != null) {
       // The stub labels the order but does not reorder its synthetic rows.
-      result.setRank(ExecuteSweepGroupResult.RankEnum.fromValue(rank.wire()));
+      result.setRank(rank);
     }
     return Optional.ofNullable(result);
   }
@@ -855,7 +892,7 @@ public class BacktestingServiceStub implements BacktestingService {
     return new ExecuteSweepGroupResult()
         .groupId(groupId)
         .status(ExecuteSweepGroupResult.StatusEnum.COMPLETED)
-        .rank(ExecuteSweepGroupResult.RankEnum.WIN_RATE)
+        .rank("winRate")
         .datasets(frozen)
         .progress(new ExecuteSweepGroupResultProgress()
             .datasetsDone(datasetCount).datasets(datasetCount)

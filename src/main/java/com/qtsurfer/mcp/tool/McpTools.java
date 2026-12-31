@@ -1,5 +1,9 @@
 package com.qtsurfer.mcp.tool;
 
+import com.qtsurfer.api.client.model.BacktestKind;
+import com.qtsurfer.api.client.model.LivePaperConfig;
+import com.qtsurfer.api.client.model.SweepBaseConfig;
+import com.qtsurfer.api.sdk.BacktestHistoryQuery;
 import com.qtsurfer.api.client.model.SweepOffsetRow;
 import com.qtsurfer.api.client.model.ExchangeListingPage;
 import com.qtsurfer.api.sdk.MarketListingsQuery;
@@ -102,6 +106,8 @@ import java.time.OffsetDateTime;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -141,7 +147,7 @@ public final class McpTools {
       List.of("exchangeId", "instrument", "datasetId", "datasetVersionId", "from", "to");
   /** Arguments of a single-dataset sweep that the platform does not take on a sweep group. */
   private static final List<String> GROUP_UNSUPPORTED_FIELDS =
-      List.of("offsets", "walkForward", "storeSignals", "attachContext", "cadence");
+      List.of("walkForward", "storeSignals", "attachContext", "cadence");
 
   public static List<SyncToolSpecification> build(BacktestingService service, String apiUrl) {
     return List.of(
@@ -178,7 +184,9 @@ public final class McpTools {
         getSweepRunEquityCurve(service),
         cancelSweep(service),
         getSweepSensitivity(service),
-        submitSweepGroup(service),
+        listBacktests(service),
+        submitSweepGroup(service, false),
+        submitSweepGroup(service, true),
         getSweepGroupStatus(service),
         cancelSweepGroup(service),
         listStrategies(service),
@@ -194,6 +202,7 @@ public final class McpTools {
         detachLiveSource(service),
         getLive(service),
         getLiveRun(service),
+        getLiveRunPaper(service),
         getLiveRunDeliveries(service),
         getLiveRunInstruments(service),
         getLiveRunTrades(service),
@@ -911,6 +920,7 @@ public final class McpTools {
                 "attachDelay", prop("string", "Additional attach delay, such as 5s"),
                 "attachContext", attachContextProp("the run"),
                 "cadence", cadenceProp("the run"),
+                "baseConfig", simulationConfigProp(),
                 "equityCurve", prop("object", "Optional {resample,differential,outMode}; outMode is array, short or url"),
                 "type", dataTypeProp()),
             List.of("strategyCode", "from", "to")))
@@ -922,6 +932,8 @@ public final class McpTools {
             BacktestRequest.Builder builder = BacktestRequest.builder()
                 .strategy(required(args, "strategyCode")).from(required(args, "from")).to(required(args, "to"));
             configureBacktestSource(builder, args);
+            SweepBaseConfig base = simulationConfig(args);
+            if (base != null) builder.baseConfig(base);
             String offset = optional(args, "offset");
             if (offset != null) builder.offset(offset);
             String attachDelay = optional(args, "attachDelay");
@@ -1218,6 +1230,7 @@ public final class McpTools {
                     "description", "Compare 2–16 attach points. Mutually exclusive with offset and walkForward"),
                 "attachContext", attachContextProp("the sweep"),
                 "cadence", cadenceProp("the sweep"),
+                "baseConfig", simulationConfigProp(),
                 "equityCurve", prop("object", "Optional {mode,n,maxPct,resample,differential,outMode}; "
                     + "controls retained sweep-run curves.")),
             List.of("strategyCode", "from", "to", "params")))
@@ -1232,6 +1245,8 @@ public final class McpTools {
                 .to(required(args, "to"))
                 .params(parseParams(args.get("params")));
             configureSweepSource(builder, args);
+            SweepBaseConfig base = simulationConfig(args);
+            if (base != null) builder.baseConfig(base);
             String offset = optional(args, "offset");
             if (offset != null) builder.offset(offset);
             String attachDelay = optional(args, "attachDelay");
@@ -1344,6 +1359,7 @@ public final class McpTools {
             Map.of(
                 "sweepId", prop("string", "Sweep ID returned by submit_sweep"),
                 "offset", prop("string", "Read one attach point of a sweep submitted with offsets"),
+                "rank", prop("string", "Comma-separated robust-view metrics ordered by priority, e.g. winRate,totalPnlPct"),
                 "topN", prop("integer", "Leaderboard rows to return (default " + DEFAULT_TOP_N
                     + ", max " + MAX_TOP_N + ")")),
             List.of("sweepId")))
@@ -1355,7 +1371,8 @@ public final class McpTools {
           int topN = clamp(asInt(args.get("topN"), DEFAULT_TOP_N), 1, MAX_TOP_N);
           try {
             String offset = optional(args, "offset");
-            var resultAtOffset = offset == null ? service.getSweepStatus(sweepId) : service.getSweepStatus(sweepId, offset);
+            String rank = parseRank(optional(args, "rank"));
+            var resultAtOffset = service.getSweepStatus(sweepId, offset, rank);
             return resultAtOffset
                 .map(result -> text(formatSweepStatus(sweepId, result, topN)))
                 .orElseGet(() -> text(sweepNotFound(sweepId)));
@@ -1420,6 +1437,7 @@ public final class McpTools {
         .append(r.getRanking() == null ? "default" : r.getRanking().getValue());
     sb.append('\n');
 
+    if (r.getRank() != null) sb.append("Composite rank: ").append(r.getRank()).append('\n');
     if (r.getView() != null) sb.append("View: ").append(r.getView().getValue()).append('\n');
     if (r.getOffset() != null) sb.append("Offset: ").append(r.getOffset()).append('\n');
     SweepProgress p = r.getProgress();
@@ -1526,6 +1544,13 @@ public final class McpTools {
     if (Boolean.TRUE.equals(row.getAborted())) sb.append("  ABORTED");
     if (Boolean.TRUE.equals(row.getBelowTradeFloor())) sb.append("  below-trade-floor");
     if (row.getParams() != null) sb.append("  params=").append(row.getParams());
+    var across = row.getAcrossOffsets();
+    if (across != null) {
+      sb.append("\n  acrossOffsets: entries=").append(across.getEntries()).append(" wins=").append(across.getWins());
+      appendMetric(sb, "winRate", across.getWinRate());
+      appendMetric(sb, "profitRatio", across.getProfitRatio());
+      appendMetric(sb, "totalPnlPct", across.getTotalPnlPct());
+    }
     if (row.getByOffset() != null && !row.getByOffset().isEmpty()) {
       sb.append("\n  byOffset:");
       for (SweepOffsetRow trial : row.getByOffset()) {
@@ -1731,10 +1756,36 @@ public final class McpTools {
 
   // ---- submit_sweep_group -------------------------------------------------
 
-  private static SyncToolSpecification submitSweepGroup(BacktestingService service) {
+  private static SyncToolSpecification listBacktests(BacktestingService service) {
+    Tool tool = Tool.builder().name("list_backtests")
+        .description("Read your retained backtests, sweeps and sweep groups, newest first. "
+            + "Each item has a result link. Pass the cursor from _links.next for the next page.")
+        .inputSchema(schema(Map.of(
+            "kind", prop("string", "Optional job kind: backtest, sweep or group"),
+            "strategyId", prop("string", "Optional compiled strategy identifier"),
+            "limit", prop("integer", "Jobs per page (default 50, maximum 200)"),
+            "cursor", prop("string", "Opaque continuation position")), List.of()))
+        .build();
+    return new SyncToolSpecification(tool, (exchange, request) -> {
+      try {
+        Map<String, Object> args = request.arguments();
+        String kind = optional(args, "kind");
+        var query = new BacktestHistoryQuery(kind == null ? null : BacktestKind.fromValue(kind),
+            optional(args, "strategyId"), asInteger(args.get("limit")), optional(args, "cursor"));
+        return text(new ApiClient().getObjectMapper().writeValueAsString(service.getBacktests(query)));
+      } catch (Exception e) {
+        return error("Failed to read backtest history: " + e.getMessage());
+      }
+    });
+  }
+
+  private static SyncToolSpecification submitSweepGroup(BacktestingService service, boolean validationOnly) {
     Tool tool = Tool.builder()
-        .name("submit_sweep_group")
-        .description("Run one strategy over a grid of parameter settings on several of your own "
+        .name(validationOnly ? "validate_sweep_group" : "submit_sweep_group")
+        .description(validationOnly
+            ? "Check a sweep group's selection, grid size, total runs and out-of-range dataset/offset "
+                + "pairs. Compiles the strategy without queuing a group. The inputs match submit_sweep_group."
+            : "Run one strategy over a grid of parameter settings on several of your own "
             + "datasets at once, and rank each parameter vector by how it did across all of them "
             + "rather than on one. Each dataset gets an ordinary sweep with the same grid, the same "
             + "seed and the same objective, over the whole span of its current version. Use this to "
@@ -1746,7 +1797,7 @@ public final class McpTools {
             + "the collection later is not in a group already submitted, and the answer lists the "
             + "datasets it froze. "
             + "There is no exchangeId, instrument, from or to: the data is your datasets. A group "
-            + "does not take offsets, walkForward, storeSignals, attachContext or cadence either; for those, "
+            + "does not take walkForward, storeSignals, attachContext or cadence; for those, "
             + "use submit_sweep on one dataset. Set type=kline when the strategy reads candles: "
             + "every dataset must then hold candles, while a ticker group accepts either. "
             + "This call blocks until the platform accepts the group: it compiles the strategy and "
@@ -1796,7 +1847,10 @@ public final class McpTools {
                     "Attach every trial of every dataset late: a duration from the first data point "
                         + "of each dataset, or an ISO-8601 date-time, the same instant for all. An "
                         + "attach outside the data of any dataset is refused."),
+                "offsets", Map.of("type", "array", "items", Map.of("type", "string"),
+                    "description", "Two to sixteen attach points per dataset, mutually exclusive with offset."),
                 "attachDelay", prop("string", "Additional attach delay, such as 5s"),
+                "baseConfig", simulationConfigProp(),
                 "equityCurve", prop("object", "Optional {mode,n,maxPct,resample,differential,outMode}; "
                     + "controls which trials retain curves in the sweep of each dataset.")),
             List.of("strategyCode", "params")))
@@ -1810,8 +1864,12 @@ public final class McpTools {
             rejectGroupFields(args);
             builder.params(parseParams(args.get("params")));
             configureGroupDatasets(builder, args);
+            SweepBaseConfig base = simulationConfig(args);
+            if (base != null) builder.baseConfig(base);
             String offset = optional(args, "offset");
             if (offset != null) builder.offset(offset);
+            List<String> offsets = stringList(args.get("offsets"), "offsets");
+            if (offsets != null) builder.offsets(offsets);
             String attachDelay = optional(args, "attachDelay");
             if (attachDelay != null) builder.attachDelay(attachDelay);
             builder.type(parseDataType(args));
@@ -1826,8 +1884,12 @@ public final class McpTools {
             EquityCurveRequest equityCurve = parseSweepCurve(args.get("equityCurve"));
             if (equityCurve != null) builder.equityCurve(equityCurve);
 
-            ExecuteSweepGroupAccepted accepted = service.submitSweepGroup(builder.build());
-            return text(formatGroupAccepted(accepted));
+            SweepGroupRequest group = builder.build();
+            if (validationOnly) {
+              var validation = service.validateSweepGroup(group);
+              return text(new ApiClient().getObjectMapper().writeValueAsString(validation));
+            }
+            return text(formatGroupAccepted(service.submitSweepGroup(group)));
           } catch (IllegalArgumentException | NullPointerException e) {
             return error(e.getMessage());
           } catch (Exception e) {
@@ -1898,6 +1960,9 @@ public final class McpTools {
       if (accepted.getAttachDelay() != null) sb.append(" | Attach delay: ").append(accepted.getAttachDelay());
       sb.append('\n');
     }
+    if (accepted.getOffsets() != null && !accepted.getOffsets().isEmpty()) {
+      sb.append("Offsets: ").append(accepted.getOffsets()).append('\n');
+    }
     if (Boolean.FALSE.equals(accepted.getQueued())) {
       sb.append("Queued: no — an identical group already existed, so nothing new was started. "
           + "The id above reads that group.\n");
@@ -1911,6 +1976,10 @@ public final class McpTools {
     if (dataset.getName() != null) sb.append("  ").append(dataset.getName());
     if (dataset.getInstrument() != null) sb.append(" (").append(dataset.getInstrument()).append(')');
     if (dataset.getVersionId() != null) sb.append("  version=").append(dataset.getVersionId());
+    if (dataset.getFunding() != null) {
+      sb.append("  funding=").append(dataset.getFunding());
+      if (dataset.getCurrency() != null) sb.append(' ').append(dataset.getCurrency());
+    }
     if (dataset.getFrom() != null && dataset.getTo() != null) {
       sb.append("  ").append(dataset.getFrom()).append(" → ").append(dataset.getTo());
     }
@@ -1943,7 +2012,10 @@ public final class McpTools {
             + "it did not trade on that dataset or its run aborted. pnl is in the currency of each "
             + "dataset's instrument and cannot be added across datasets; pnlPct can. "
             + "rank re-reads the same group in another order without running anything again: "
-            + "winRate (the default), profitRatio or total. The group is ranked by its own figures, "
+            + "winRate (the default), profitRatio or totalPnlPct, with comma-separated metrics in priority order. "
+            + "Pass offset to read one attach point. In a combined multi-offset view, each dataset "
+            + "and offset pair counts separately for entries, wins and percentage sums. "
+            + "The group is ranked by its own figures, "
             + "never by the sweep objective. "
             + "Only the top " + DEFAULT_TOP_N + " rows come back by default (raise topN, max "
             + MAX_TOP_N + "); the response always states how many rows it is showing, how many the "
@@ -1952,7 +2024,8 @@ public final class McpTools {
             Map.of(
                 "groupId", prop("string", "Group ID returned by submit_sweep_group"),
                 "rank", prop("string",
-                    "Order of the leaderboard: winRate (default), profitRatio or total"),
+                    "Comma-separated ranking metrics, e.g. profitRatio,winRate,totalPnlPct"),
+                "offset", prop("string", "Read one attach point of a group submitted with offsets"),
                 "topN", prop("integer", "Leaderboard rows to return (default " + DEFAULT_TOP_N
                     + ", max " + MAX_TOP_N + ")")),
             List.of("groupId")))
@@ -1963,8 +2036,14 @@ public final class McpTools {
           String groupId = required(args, "groupId");
           int topN = clamp(asInt(args.get("topN"), DEFAULT_TOP_N), 1, MAX_TOP_N);
           try {
-            SweepGroupRank rank = parseGroupRank(optional(args, "rank"));
-            return service.getSweepGroupStatus(groupId, rank)
+            String rank = parseRank(optional(args, "rank"));
+            String offset = optional(args, "offset");
+            SweepGroupRank legacy = Arrays.stream(SweepGroupRank.values())
+                .filter(value -> value.wire().equals(rank)).findFirst().orElse(null);
+            var view = offset == null && (rank == null || legacy != null)
+                ? service.getSweepGroupStatus(groupId, legacy)
+                : service.getSweepGroupStatus(groupId, rank, offset);
+            return view
                 .map(result -> text(formatSweepGroupStatus(groupId, result, topN)))
                 .orElseGet(() -> text(sweepGroupNotFound(groupId)));
           } catch (IllegalArgumentException e) {
@@ -1981,12 +2060,35 @@ public final class McpTools {
         + "session or another client cannot be polled or cancelled here.";
   }
 
-  private static SweepGroupRank parseGroupRank(String raw) {
+  private static Map<String, Object> simulationConfigProp() {
+    return prop("object", "Optional execution settings. initialFunding is a number "
+        + "or an object keyed by quote currency. entryPct sizes each entry.");
+  }
+
+  private static SweepBaseConfig simulationConfig(Map<String, Object> args) {
+    var config = objectMap(args.get("baseConfig"), "baseConfig");
+    return config == null ? null : new ApiClient().getObjectMapper().convertValue(config, SweepBaseConfig.class);
+  }
+
+  private static String parseRank(String raw) {
     if (raw == null) return null;
-    for (SweepGroupRank rank : SweepGroupRank.values()) {
-      if (rank.wire().equalsIgnoreCase(raw.trim())) return rank;
+    List<String> metrics = new ArrayList<>();
+    Set<String> used = new HashSet<>();
+    for (String part : raw.split(",", -1)) {
+      String metric = switch (part.trim().toLowerCase(Locale.ROOT)) {
+        case "winrate" -> "winRate";
+        case "profitratio" -> "profitRatio";
+        case "total" -> "total";
+        case "totalpnlpct" -> "totalPnlPct";
+        default -> throw new IllegalArgumentException(
+            "Unknown rank '" + part + "'. Valid: winRate, profitRatio, total or totalPnlPct");
+      };
+      if (!used.add(metric.equals("total") ? "totalPnlPct" : metric)) {
+        throw new IllegalArgumentException("Rank metric was named twice: " + metric);
+      }
+      metrics.add(metric);
     }
-    throw new IllegalArgumentException("Unknown rank '" + raw + "'. Valid: winRate, profitRatio, total");
+    return String.join(",", metrics);
   }
 
   private static String formatSweepGroupStatus(String groupId, ExecuteSweepGroupResult r, int topN) {
@@ -1995,7 +2097,11 @@ public final class McpTools {
     sb.append("Sweep group ").append(groupId).append(": ")
         .append(status == null ? "unknown" : status.getValue()).append('\n');
     sb.append("Leaderboard order: ")
-        .append(r.getRank() == null ? "default" : r.getRank().getValue()).append('\n');
+        .append(r.getRank() == null ? "default" : r.getRank()).append('\n');
+    if (r.getOffset() != null) sb.append("Offset: ").append(r.getOffset()).append('\n');
+    else if (r.getOffsets() != null && !r.getOffsets().isEmpty()) {
+      sb.append("Offsets: ").append(r.getOffsets()).append('\n');
+    }
     ExecuteSweepGroupResultProgress p = r.getProgress();
     if (p != null) {
       sb.append("Progress: ").append(p.getDatasetsDone()).append('/').append(p.getDatasets())
@@ -2048,9 +2154,14 @@ public final class McpTools {
           : "\nNo rows: the datasets that ended produced nothing to rank — see the failed datasets above.");
       return sb.toString();
     }
-    sb.append("\nPer row: entries/datasets counts the datasets where the vector entered; winRate is "
+    if (r.getOffset() == null && r.getOffsets() != null && !r.getOffsets().isEmpty()) {
+      sb.append("\nPer row: entries/runs counts the dataset and offset pairs where the vector entered; "
+          + "winRate is the share of those entries that gained.");
+    } else {
+      sb.append("\nPer row: entries/datasets counts the datasets where the vector entered; winRate is "
         + "the share of those entries that gained (datasets, not trades); profitRatio is gains over "
         + "losses across the entries; totalPnlPct sums pnlPct over the entries.");
+    }
     for (SweepGroupVector vector : board.subList(0, Math.min(topN, board.size()))) {
       sb.append('\n').append(formatGroupRow(vector));
     }
@@ -2062,7 +2173,8 @@ public final class McpTools {
     StringBuilder sb = new StringBuilder();
     if (vector.getRank() != null) sb.append('#').append(vector.getRank()).append(' ');
     sb.append("gridIx=").append(vector.getGridIx());
-    sb.append("  entries=").append(vector.getEntries()).append('/').append(vector.getDatasets());
+    sb.append("  entries=").append(vector.getEntries()).append('/')
+        .append(vector.getRuns() == null ? vector.getDatasets() : vector.getRuns());
     sb.append("  wins=").append(vector.getWins());
     if (vector.getWinRate() != null) {
       sb.append(String.format(Locale.ROOT, "  winRate=%.1f%%", vector.getWinRate() * 100));
@@ -2081,7 +2193,9 @@ public final class McpTools {
     if (vector.getByDataset() != null && !vector.getByDataset().isEmpty()) {
       sb.append("\n  byDataset:");
       for (SweepGroupCell cell : vector.getByDataset()) {
-        sb.append("\n    ").append(cell.getDatasetId()).append("  entered=").append(cell.getEntered());
+        sb.append("\n    ").append(cell.getDatasetId());
+        if (cell.getOffset() != null) sb.append("  offset=").append(cell.getOffset());
+        sb.append("  entered=").append(cell.getEntered());
         if (cell.getTrades() != null) sb.append("  trades=").append(cell.getTrades());
         appendMetric(sb, "pnlPct", cell.getPnlPct());
         appendMetric(sb, "pnl", cell.getPnl());
@@ -2414,6 +2528,8 @@ public final class McpTools {
             "visibility", prop("string", "private (default) or public"),
             "sandbox", prop("boolean", "Repeat the sandbox trial for an already-promoted compiled strategy; false by default. Useful for debugging with sandbox WebSocket history."),
             "sandboxMinutes", prop("integer", "Optional minimum sandbox duration in minutes (5–1440); omitted uses the plan's shortest duration"),
+            "paper", prop("object", "Optional simulated trading settings. initialFunding is a number "
+                + "or an object keyed by quote currency; entryPct controls entry sizing."),
             "relay", prop("boolean", "Request signal relay; false by default and uses storage"),
             "stream", prop("boolean", "Return a secret plain-WebSocket signal URL; also enables relay"),
             "warmFrom", prop("integer", "Optional seconds of market replay before start; 0 disables warmup, maximum 3600"),
@@ -2438,6 +2554,10 @@ public final class McpTools {
         StartLiveRequest body = new StartLiveRequest().relay(optionalBoolean(args, "relay", false))
             // The generated request defaults this list to []; null omits it for a WAITING run.
             .sources(source == null ? null : List.of(source));
+        var paper = objectMap(args.get("paper"), "paper");
+        if (paper != null) {
+          body.paper(new ApiClient().getObjectMapper().convertValue(paper, LivePaperConfig.class));
+        }
         if (args.containsKey("sandbox")) body.sandbox(optionalBoolean(args, "sandbox", false));
         if (args.containsKey("stream")) body.stream(optionalBoolean(args, "stream", false));
         Integer sandboxMinutes = parseOptionalInteger(args.get("sandboxMinutes"), "sandboxMinutes");
@@ -2962,6 +3082,22 @@ public final class McpTools {
     if (run.getFeed() != null) result += "\nFeed: " + run.getFeed();
     if (run.getStreamUrl() != null) result += "\nstreamUrl=" + run.getStreamUrl();
     return result + (run.getReason() == null ? "" : "\nReason: " + run.getReason());
+  }
+
+  private static SyncToolSpecification getLiveRunPaper(BacktestingService service) {
+    Tool tool = Tool.builder().name("get_live_run_paper")
+        .description("Read a live run's paper accounts, including open positions, lost positions "
+            + "and instruments without quote funding.")
+        .inputSchema(schema(Map.of("runId", prop("string", "The owned live run's ID")), List.of("runId")))
+        .build();
+    return new SyncToolSpecification(tool, (exchange, request) -> {
+      try {
+        String runId = required(request.arguments(), "runId");
+        return text(new ApiClient().getObjectMapper().writeValueAsString(service.getLiveRunPaper(runId)));
+      } catch (Exception e) {
+        return error("Failed to read paper snapshot: " + e.getMessage());
+      }
+    });
   }
 
   private static String formatLiveRun(LiveRunDetail run) {

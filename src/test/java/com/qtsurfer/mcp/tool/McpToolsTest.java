@@ -84,8 +84,8 @@ class McpToolsTest {
   }
 
   @Test
-  void registersExactlySixtyOneTools() {
-    assertThat(tools).hasSize(61);
+  void registersExactlySixtyFourTools() {
+    assertThat(tools).hasSize(64);
   }
 
   @Test
@@ -96,11 +96,11 @@ class McpToolsTest {
         "get_collection", "update_collection", "delete_collection", "move_dataset", "get_dataset", "get_dataset_upload", "get_dataset_import",
         "finalize_dataset_upload", "delete_dataset", "list_exchanges", "get_exchange_listings", "list_instruments", "list_pools", "download_tickers",
         "download_klines", "submit_backtest",
-        "get_job_status", "cancel_backtest", "get_equity_curve", "list_jobs",
+        "get_job_status", "cancel_backtest", "get_equity_curve", "list_jobs", "list_backtests",
         "submit_sweep", "validate_sweep", "get_sweep_status", "get_sweep_run_equity_curve", "cancel_sweep", "get_sweep_sensitivity",
-        "submit_sweep_group", "get_sweep_group_status", "cancel_sweep_group",
+        "submit_sweep_group", "validate_sweep_group", "get_sweep_group_status", "cancel_sweep_group",
         "list_strategies", "validate_strategy", "get_strategy", "delete_strategy", "get_strategy_code",
-        "get_account", "get_plans", "get_account_usage", "start_live", "attach_live_source", "detach_live_source", "get_live", "get_live_run", "get_live_run_deliveries", "get_live_run_instruments", "get_live_run_trades", "stop_live", "rotate_live_stream", "revoke_live_stream", "list_live",
+        "get_account", "get_plans", "get_account_usage", "start_live", "attach_live_source", "detach_live_source", "get_live", "get_live_run", "get_live_run_paper", "get_live_run_deliveries", "get_live_run_instruments", "get_live_run_trades", "stop_live", "rotate_live_stream", "revoke_live_stream", "list_live",
         "list_public_live", "update_live", "update_live_params", "send_live_command", "get_live_signals");
   }
 
@@ -1512,7 +1512,6 @@ class McpToolsTest {
     refused.put("datasetVersionId", "v1");
     refused.put("from", "2026-01-01");
     refused.put("to", "2026-02-01");
-    refused.put("offsets", List.of("1h", "2h"));
     refused.put("walkForward", Map.of("folds", 3));
     refused.put("storeSignals", true);
     refused.put("attachContext", Map.of("risk.score", "72"));
@@ -1555,6 +1554,37 @@ class McpToolsTest {
   }
 
   @Test
+  void validatesGroupOffsetsWithoutSubmittingAndReadsAnOffsetByCompositeRank() {
+    RecordingStub stub = new RecordingStub();
+    var server = McpTools.build(stub, "https://api.qtsurfer.net/v1");
+    var args = Map.<String, Object>of("strategyCode", STRATEGY, "params", GROUP_GRID,
+        "datasetIds", List.of("ds_a", "ds_b"), "offsets", List.of("1h", "2h"),
+        "baseConfig", Map.of("initialFunding", Map.of("BTC", 2), "entryPct", 15));
+
+    assertThat(callText(server, "validate_sweep_group", args))
+        .contains("totalRuns", "ds_b", "offsets", "2h");
+    assertThat(stub.sweepGroup).isNull();
+
+    String accepted = callText(server, "submit_sweep_group", args);
+    String groupId = accepted.lines().findFirst().orElseThrow().split("Group ID: ")[1];
+    assertThat(accepted).contains("Offsets: [1h, 2h]");
+    assertThat(stub.sweepGroup.baseConfig().getInitialFunding().getAmountsByCurrency().get("BTC"))
+        .isEqualByComparingTo("2");
+    assertThat(stub.sweepGroup.baseConfig().getEntryPct()).isEqualTo(15d);
+    assertThat(callText(server, "get_sweep_group_status",
+        Map.of("groupId", groupId, "rank", "profitRatio,total", "offset", "2h")))
+        .contains("Leaderboard order: profitRatio,total", "Offset: 2h");
+  }
+
+  @Test
+  void readsBacktestHistoryAndPaperSnapshot() {
+    assertThat(textOf(call("list_backtests", Map.of("kind", "group", "limit", 5))))
+        .contains("backtests");
+    assertThat(textOf(call("get_live_run_paper", Map.of("runId", "test-run"))))
+        .startsWith("{");
+  }
+
+  @Test
   void submitSweepGroupRejectsAGridOrAnObjectiveItCannotRun() {
     Map<String, Object> datasets = Map.of("strategyCode", "// code", "datasetIds", List.of("ds_a", "ds_b"));
     assertThat(textOf(call("submit_sweep_group", datasets))).contains("params");
@@ -1570,13 +1600,13 @@ class McpToolsTest {
     var submit = tool("submit_sweep_group").tool().inputSchema();
     assertThat(submit.properties()).containsKeys("strategyCode", "collectionId", "excludeDatasetIds",
         "datasetIds", "type", "params", "objective", "sampler", "samples", "seed", "offset",
-        "attachDelay", "equityCurve")
-        .doesNotContainKeys("exchangeId", "instrument", "from", "to", "datasetId", "offsets",
+        "attachDelay", "equityCurve", "offsets", "baseConfig")
+        .doesNotContainKeys("exchangeId", "instrument", "from", "to", "datasetId",
             "walkForward", "storeSignals", "attachContext", "cadence");
     assertThat(submit.required()).containsExactlyInAnyOrder("strategyCode", "params");
 
     var status = tool("get_sweep_group_status").tool().inputSchema();
-    assertThat(status.properties()).containsOnlyKeys("groupId", "rank", "topN");
+    assertThat(status.properties()).containsOnlyKeys("groupId", "rank", "offset", "topN");
     assertThat(status.required()).containsExactly("groupId");
 
     var cancel = tool("cancel_sweep_group").tool().inputSchema();
@@ -1644,7 +1674,7 @@ class McpToolsTest {
     ExecuteSweepGroupResult partial = new ExecuteSweepGroupResult()
         .groupId("sg-partial")
         .status(ExecuteSweepGroupResult.StatusEnum.PARTIAL)
-        .rank(ExecuteSweepGroupResult.RankEnum.WIN_RATE)
+        .rank("winRate")
         .datasets(List.of(
             new SweepGroupDataset().datasetId("ds_a").name("A").status(SweepGroupDataset.StatusEnum.COMPLETED),
             new SweepGroupDataset().datasetId("ds_b").name("B")

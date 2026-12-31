@@ -1,5 +1,9 @@
 package com.qtsurfer.mcp.service;
 
+import com.qtsurfer.api.client.model.BacktestList;
+import com.qtsurfer.api.client.model.SweepGroupValidation;
+import com.qtsurfer.api.client.model.LivePaper;
+import com.qtsurfer.api.sdk.BacktestHistoryQuery;
 import com.qtsurfer.api.client.model.ExchangeListingPage;
 import com.qtsurfer.api.sdk.MarketListingsQuery;
 import com.qtsurfer.api.client.model.Collection;
@@ -872,7 +876,35 @@ public class SdkBacktestingService implements BacktestingService {
         : Optional.of(sessionSweep.sweep().getSensitivity(objective, offset));
   }
 
+  @Override
+  public BacktestList getBacktests(BacktestHistoryQuery query) {
+    return qts.getBacktests(query);
+  }
+
+  @Override
+  public LivePaper getLiveRunPaper(String runId) {
+    return qts.getLiveRunPaper(runId);
+  }
+
+  @Override
+  public Optional<ExecuteSweepResult> getSweepStatus(String sweepId, String offset, String rank) {
+    SessionSweep sessionSweep = sweeps.get(sweepId);
+    return sessionSweep == null ? Optional.empty()
+        : Optional.of(sessionSweep.sweep().getResults(null, null, offset, rank));
+  }
+
   // ---- sweep groups ---------------------------------------------------------
+
+  @Override
+  public SweepGroupValidation validateSweepGroup(SweepGroupRequest request) {
+    return qts.validateSweepGroup(request).join();
+  }
+
+  @Override
+  public Optional<ExecuteSweepGroupResult> getSweepGroupStatus(String groupId, String rank, String offset) {
+    SweepGroup group = sweepGroups.get(groupId);
+    return group == null ? Optional.empty() : Optional.of(group.getResult(rank, offset));
+  }
 
   @Override
   public ExecuteSweepGroupAccepted submitSweepGroup(SweepGroupRequest request) {
